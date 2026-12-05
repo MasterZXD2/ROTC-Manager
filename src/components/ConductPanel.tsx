@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { firebaseApp, db, getFunctions, httpsCallable } from "@/lib/firebase";
+import { db } from "@/lib/firebase";
+import { adjustConduct, startConductPeriod, setConductThreshold } from "@/lib/conduct-actions";
 import { useAuth } from "@/lib/auth-context";
 import { useConductData } from "@/lib/use-conduct";
 import { nextConductScore } from "@/lib/conduct";
@@ -30,7 +31,6 @@ export function ConductPanel() {
     } | null>(null);
     useEffect(() => { setUid(''); setUsers([]); return onSnapshot(query(collection(db(), 'users'), where('year', '==', year)), s => setUsers(s.docs.map(d => d.data() as UserDoc).filter(isStudentOrLeaderStatus)), e => setError(e.message)); }, [year]);
     useEffect(() => { setThreshold(String(data.period?.maxDeductionsByYear[String(year)] ?? 20)); }, [data.period, year]);
-    const call = (name: string, input: unknown) => httpsCallable(getFunctions(firebaseApp(), 'asia-southeast1'), name)(input);
     const adjust = async () => {
         if (!uid || !data.period || !data.ready || data.error)
             return;
@@ -48,7 +48,7 @@ export function ConductPanel() {
             const serialized = JSON.stringify(payload);
             if (pending.current?.payload !== serialized)
                 pending.current = { payload: serialized, requestId: crypto.randomUUID() };
-            await call('adjustConduct', { ...payload, requestId: pending.current.requestId });
+            await adjustConduct({ ...payload, requestId: pending.current.requestId });
             pending.current = null;
             setReason('');
             toast.success('บันทึกคะแนนแล้ว');
@@ -69,7 +69,7 @@ export function ConductPanel() {
         try {
             if (startPending.current?.label !== label.trim())
                 startPending.current = { label: label.trim(), requestId: crypto.randomUUID() };
-            await call('startConductPeriod', { ...startPending.current, maxDeductionsByYear: { 1: 20, 2: 20, 3: 20, 4: 20, 5: 20 } });
+            await startConductPeriod({ ...startPending.current, maxDeductionsByYear: { 1: 20, 2: 20, 3: 20, 4: 20, 5: 20 } });
             startPending.current = null;
             data.selectPeriod('');
             setLabel('');
@@ -83,7 +83,7 @@ export function ConductPanel() {
         }
     };
     const saveThreshold = async () => { setBusy(true); try {
-        await call('setConductThreshold', { periodId: data.periodId, year, maxDeduction: Number(threshold) });
+        await setConductThreshold({ periodId: data.periodId, year, maxDeduction: Number(threshold) });
         toast.success('บันทึกเกณฑ์แล้ว');
     }
     catch (e) {

@@ -16,7 +16,8 @@ function Inbox() {
     const active = items.find(n => n.id === selected);
     const open = async (n: Notification) => { setSelected(n.id); if (n.readAt)
         return; try {
-        await updateDoc(doc(db(), 'notifications', n.id), { readAt: serverTimestamp() });
+        if(!userDoc)return;
+        await updateDoc(doc(db(), 'notifications', n.id), n.uid===userDoc.uid?{readAt:serverTimestamp()}:{['readBy.'+userDoc.uid]:serverTimestamp()});
     }
     catch (e) {
         toast.error(e instanceof Error ? e.message : 'บันทึกสถานะอ่านไม่สำเร็จ');

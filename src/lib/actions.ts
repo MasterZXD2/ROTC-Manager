@@ -1,9 +1,12 @@
 "use client";
 
 import {
-  collection, doc, getDoc, runTransaction, setDoc, deleteDoc, getDocs, query, where, limit, writeBatch, updateDoc, deleteField,
+  collection, doc, getDoc, getDocs, query, where, limit, deleteField,
 } from "firebase/firestore";
-import { db, firebaseApp, getFunctions, httpsCallable } from "./firebase";
+import { db } from "./firebase";
+import { runTransaction, setDoc, deleteDoc, writeBatch, updateDoc } from "./audited-firestore";
+import { markDutyDay } from "./duty-actions";
+import { deleteStudentProjections } from './spark-maintenance';
 import {
   distanceMeters, hhmmToMinutes, nowMinutesBangkok, todayKeyBangkok, googleMapsLink,
 } from "./utils";
@@ -492,6 +495,7 @@ export async function deleteUserAndCheckins(
 
   // ลบ user doc สุดท้าย
   await deleteDoc(doc(db(), "users", targetUid));
+  await deleteStudentProjections(targetUid, caller.role === 'top_admin' ? undefined : target.year);
 }
 
 /* ---------- manual cleanup (Top Admin กดเอง) ---------- */
@@ -816,7 +820,7 @@ export async function checkGroup(
   if (!snap.exists()) throw new Error("ไม่พบกลุ่ม");
   const cur = snap.data() as GroupDoc;
   if ((await getDoc(doc(db(), "yearConfigs", `year${cur.year}`))).data()?.autoRotateEnabled) {
-    await httpsCallable(getFunctions(firebaseApp(), "asia-southeast1"), "markDutyDay")({year:cur.year,dayKey:todayKeyBangkok(),groupId,status}); return;
+    await markDutyDay({year:cur.year,dayKey:todayKeyBangkok(),groupId,status}); return;
   }
   const now = Date.now();
   const dayKey = todayKeyBangkok();
@@ -861,7 +865,7 @@ export async function uncheckGroup(
 
   const groupYear = snap.data().year;
   if ((await getDoc(doc(db(), "yearConfigs", `year${groupYear}`))).data()?.autoRotateEnabled) {
-    await httpsCallable(getFunctions(firebaseApp(), "asia-southeast1"), "markDutyDay")({year:groupYear,dayKey:todayKeyBangkok(),groupId,status:null}); return;
+    await markDutyDay({year:groupYear,dayKey:todayKeyBangkok(),groupId,status:null}); return;
   }
 
   // ใช้ updateDoc + deleteField แทน setDoc({...undefined}) — Firestore ไม่รับ undefined

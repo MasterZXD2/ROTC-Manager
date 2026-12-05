@@ -50,5 +50,3 @@ export function googleProvider(): GoogleAuthProvider {
   p.setCustomParameters({ prompt: "select_account" });
   return p;
 }
-
-export { getFunctions, httpsCallable } from "firebase/functions";

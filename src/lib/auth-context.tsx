@@ -15,10 +15,10 @@ import {
   limit,
   onSnapshot,
   query,
-  setDoc,
   where,
 } from "firebase/firestore";
 import { auth, db, googleProvider } from "./firebase";
+import { setDoc } from './audited-firestore';
 import { isProfileComplete } from "./profile";
 import type { UserDoc } from "./types";
 

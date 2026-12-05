@@ -1,7 +1,8 @@
 "use client";
+import { setDoc } from "@/lib/audited-firestore";
 
 import { useEffect, useState } from "react";
-import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/lib/auth-context";
 import { RequireRole } from "@/components/RequireRole";

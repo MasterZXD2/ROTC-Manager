@@ -9,6 +9,7 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { NotificationBell } from "@/components/NotificationBell";
 import { MaintenanceNotice } from "@/components/MaintenanceNotice";
+import { SparkMaintenance } from "@/components/SparkMaintenance";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [qc] = useState(
@@ -27,6 +28,7 @@ export function Providers({ children }: { children: ReactNode }) {
             <PwaRegister />
             <ToastProvider />
             <MaintenanceNotice />
+            <SparkMaintenance />
             <NotificationBell />
             {children}
           </ConfirmProvider>

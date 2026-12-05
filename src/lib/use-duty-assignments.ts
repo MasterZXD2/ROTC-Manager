@@ -9,6 +9,7 @@ interface Day {
     group: GroupDoc | null;
     nextGroup: GroupDoc | null;
     status: string | null;
+    checkedByName?: string;
 }
 export function useDutyAssignments(year?: number | null) {
     const [dayKey, setDayKey] = useState(todayKeyBangkok()), [days, setDays] = useState<Record<number, Day>>({}), [configs, setConfigs] = useState<Record<number, {
