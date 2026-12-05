@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { eventChanges } from "./event-policy";
 import { getAuth } from "firebase-admin/auth";
 import { db, REGION, BOOTSTRAP_TOP_ADMIN_EMAIL, assertNotInMaintenance } from "./shared";
 
@@ -45,7 +46,12 @@ export const setUserRole = onCall(
 
     await db.runTransaction(async (tx) => {
       await assertNotInMaintenance(tx);
+      const [actor, target] = await tx.getAll(db.doc("users/" + callerUid), targetRef);
+      if (actor.data()?.role !== "top_admin") throw new HttpsError("permission-denied", "ไม่มีสิทธิ์");
+      const before = target.data()!;
       tx.update(targetRef, { role, updatedAt: Date.now() });
+      const log = db.collection("activityLogs").doc();
+      tx.create(log, {id:log.id,type:"users",userId:callerUid,userName:actor.data()!.fullName || actor.data()!.email,timestamp:Date.now(),year:before.year,details:{path:targetRef.path,action:"update",target:before.fullName,changes:eventChanges("users",before,{...before,role})}});
     });
     await getAuth().setCustomUserClaims(targetUid, { role });
     return { ok: true };
@@ -83,8 +89,8 @@ export const deleteUserAndCheckins = onCall(
       throw new HttpsError("failed-precondition", "ห้ามลบ Top Admin หลัก");
     }
 
-    if (caller.role === "admin") {
-      if (target.role !== "student" || target.year !== caller.year)
+    if (["admin", "admin_teacher"].includes(caller.role)) {
+      if (!["student", "admin_student"].includes(target.role) || target.year !== caller.year)
         throw new HttpsError("permission-denied", "Admin ลบได้เฉพาะนักเรียนในชั้นปีตัวเอง");
     } else if (caller.role !== "top_admin") {
       throw new HttpsError("permission-denied", "ไม่มีสิทธิ์");
@@ -108,7 +114,14 @@ export const deleteUserAndCheckins = onCall(
 
     await db.runTransaction(async (tx) => {
       await assertNotInMaintenance(tx);
+      const [actor, latest] = await tx.getAll(db.doc("users/" + callerUid), targetRef);
+      const before = latest.data();
+      if (!before) return;
+      const a = actor.data();
+      if (!a || !(a.role === "top_admin" || (["admin", "admin_teacher"].includes(a.role) && a.year === before.year && ["student", "admin_student"].includes(before.role)))) throw new HttpsError("permission-denied", "ไม่มีสิทธิ์");
       tx.delete(targetRef);
+      const log = db.collection("activityLogs").doc();
+      tx.create(log, {id:log.id,type:"users",userId:callerUid,userName:a.fullName || a.email,timestamp:Date.now(),year:before.year,details:{path:targetRef.path,action:"delete",target:before.fullName,changes:eventChanges("users",before,undefined)}});
     });
     try {
       await getAuth().deleteUser(targetUid);

@@ -26,7 +26,7 @@ import { RosterExportModal } from "@/components/RosterExportModal";
 import { UserEvaluationTab } from "@/components/UserEvaluationTab";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ConfirmProvider";
-import { isProfileComplete, getUserStatus } from "@/lib/profile";
+import { formatUserName, isProfileComplete, getUserStatus } from "@/lib/profile";
 
 function UsersInner() {
   const { userDoc: me } = useAuth();
@@ -333,7 +333,7 @@ function UsersInner() {
               {filtered.map((u) => (
                 <tr key={u.uid} className="border-b last:border-0">
                   <td className="px-3 py-2">
-                    <div>{u.fullName || u.email}</div>
+                    <div>{formatUserName(u) || u.email}</div>
                     {u.nickname && <div className="text-xs text-muted-foreground">{u.nickname}</div>}
                     <div className="font-mono text-xs text-muted-foreground" title={u.uid}>
                       UID: {u.uid.slice(0, 8)}...
@@ -415,7 +415,7 @@ function UsersInner() {
                       {u.isTrafficRepair ? "เปิด" : "ปิด"}
                     </Button>
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="sticky right-0 z-10 whitespace-nowrap bg-background px-3 py-2 text-right">
                     <Button
                       variant="ghost" size="icon"
                       disabled={busy === u.uid}

@@ -135,6 +135,7 @@ function EditorInner() {
           const valid = importStudentsValid ?? [];
           const inputs: PendingStudentInput[] = valid.map((r) => ({
             studentId: String(r.studentId),
+            title: String(r.title ?? ""),
             fullName: String(r.fullName || "").trim(),
             nickname: String(r.nickname || "").trim(),
             classroom: String(r.classroom || "").trim(),

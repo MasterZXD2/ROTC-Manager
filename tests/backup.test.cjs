@@ -114,6 +114,7 @@ function memoryService() {
   const snapshot = (ref) => ({ id: ref.path.split('/').at(-1), ref, data: () => store.get(ref.path) });
   const api = {
     Timestamp: firestore.Timestamp,
+    serverTimestamp: () => firestore.Timestamp.now(),
     doc: (_db, ...parts) => ({ path: parts.join('/') }),
     collection: (_db, name) => ({ name }),
     collectionGroup: (_db, name) => ({ group: name }),
@@ -121,8 +122,8 @@ function memoryService() {
     getDocsFromServer: async (ref) => ({ docs: [...store.keys()].filter((p) => ref.group ? p.split('/').at(-2) === ref.group : p.split('/').length === 2 && p.startsWith(ref.name + '/')).reverse().map((p) => snapshot({ path: p })) }),
     runTransaction: async (_db, callback) => {
       const changes = [];
-      const result = await callback({ get: async (ref) => snapshot(ref), set: (ref, data) => changes.push([ref.path, data]), delete: (ref) => changes.push([ref.path, undefined]) });
-      if (changes.some(([p]) => p !== 'config/maintenance')) {
+      const result = await callback({ get: async (ref) => snapshot(ref), set: (ref, data, options) => changes.push([ref.path, options?.merge ? {...store.get(ref.path),...data} : data]), delete: (ref) => changes.push([ref.path, undefined]) });
+      if (changes.some(([p]) => p !== 'config/maintenance' && !p.startsWith('maintenanceWrites/'))) {
         if (++writes === failAt) throw new Error('injected network failure');
       }
       for (const [p, data] of changes) data === undefined ? store.delete(p) : store.set(p, data);
@@ -267,4 +268,15 @@ test('Firestore emulator: rules, historical restore and reset', { skip: !process
     if (adminDb) await adminDb.terminate();
     await Promise.all(apps.map(deleteApp));
   }
+});
+
+test('legacy v1 verifies its original checksum and cannot erase new data', async()=>{
+  const current=await create(); const original=structuredClone(current); original.version=1;
+  for(const n of format.NEW_COLLECTIONS) delete original.collections[n];
+  const {checksum,...payload}=original; original.checksum=await format.backupChecksum(payload);
+  const legacy=await format.validateBackup(original,projectId); assert.equal(legacy.version,1);
+  assert.throws(()=>format.validateLegacyRestore(legacy,current),/รุ่น 1/);
+  const empty=structuredClone(current); for(const n of format.NEW_COLLECTIONS) empty.collections[n]=[];
+  format.validateLegacyRestore(legacy,empty);
+  for(const n of ['conductPeriods','conductBalances','conductEntries','conductStudentEntries']) assert.equal(format.TERM_COLLECTIONS.includes(n),false);
 });

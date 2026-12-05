@@ -23,12 +23,20 @@ export const BACKUP_COLLECTIONS = {
   activityEmergencyCodes: "รหัสกิจกรรมฉุกเฉิน",
   inviteCodes: "รหัสเชิญลงทะเบียน",
   activityLogs: "ประวัติการใช้งาน",
+  conductPeriods: "รอบคะแนนความประพฤติ",
+  conductBalances: "คะแนนความประพฤติ",
+  conductEntries: "ประวัติปรับคะแนนสำหรับผู้ดูแล",
+  conductStudentEntries: "ประวัติคะแนนสำหรับนักเรียน",
+  dutyDays: "เวรที่กำหนดรายวัน",
+  trafficRotationStates: "สถานะหมุนเวรอัตโนมัติ",
+  notifications: "กล่องจดหมาย",
 } as const;
 
+export const NEW_COLLECTIONS = ["conductPeriods","conductBalances","conductEntries","conductStudentEntries","dutyDays","trafficRotationStates","notifications"] as const;
 export type BackupCollection = keyof typeof BACKUP_COLLECTIONS;
 export const COLLECTION_NAMES = Object.keys(BACKUP_COLLECTIONS) as BackupCollection[];
 export const KEPT_COLLECTIONS: BackupCollection[] = [
-  "users", "pendingStudents", "groups", "config", "yearConfigs", "blockedUsers",
+  "users", "pendingStudents", "groups", "config", "yearConfigs", "blockedUsers", ...NEW_COLLECTIONS,
 ];
 export const TERM_COLLECTIONS = COLLECTION_NAMES.filter((name) => !KEPT_COLLECTIONS.includes(name));
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -40,7 +48,7 @@ const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
 const recordSchema = z.object({ id: z.string().min(1), data: z.record(jsonValue) }).strict();
 const backupSchema = z.object({
   format: z.literal("rotc-manager"),
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   projectId: z.string().min(1),
   createdAt: z.string().datetime(),
   collections: z.record(z.array(recordSchema)),
@@ -49,7 +57,7 @@ const backupSchema = z.object({
 
 export interface BackupFile {
   format: "rotc-manager";
-  version: 1;
+  version: 1 | 2;
   projectId: string;
   createdAt: string;
   collections: Record<BackupCollection, BackupRecord[]>;
@@ -62,7 +70,7 @@ export async function backupChecksum(value: unknown): Promise<string> {
 }
 
 export async function createBackup(projectId: string, collections: BackupFile["collections"]): Promise<BackupFile> {
-  const payload = { format: "rotc-manager" as const, version: 1 as const, projectId, createdAt: new Date().toISOString(), collections };
+  const payload = { format: "rotc-manager" as const, version: 2 as const, projectId, createdAt: new Date().toISOString(), collections };
   return { ...payload, checksum: await backupChecksum(payload) };
 }
 
@@ -72,12 +80,13 @@ export async function validateBackup(value: unknown, projectId: string): Promise
   const backup = result.data;
   if (backup.projectId !== projectId) throw new Error("ไฟล์นี้เป็นของระบบอื่น ไม่สามารถกู้คืนได้");
   const names = Object.keys(backup.collections);
-  if (names.length !== COLLECTION_NAMES.length || COLLECTION_NAMES.some((name) => !names.includes(name))) {
+  const required = backup.version === 1 ? COLLECTION_NAMES.filter(n => !(NEW_COLLECTIONS as readonly string[]).includes(n)) : COLLECTION_NAMES;
+  if (names.length !== required.length || required.some((name) => !names.includes(name))) {
     throw new Error("ไฟล์สำรองมีชุดข้อมูลไม่ครบ ห้ามใช้กู้คืนหรือล้างข้อมูล");
   }
   const { checksum, ...payload } = backup;
   if (await backupChecksum(payload) !== checksum) throw new Error("ไฟล์สำรองถูกแก้ไขหรือเสียหาย กรุณาใช้ไฟล์ต้นฉบับ");
-  for (const name of COLLECTION_NAMES) {
+  for (const name of required) {
     const seen = new Set<string>();
     for (const record of backup.collections[name]) {
       const parts = record.id.split("/");
@@ -89,7 +98,7 @@ export async function validateBackup(value: unknown, projectId: string): Promise
       seen.add(record.id);
       if ("$timestamp" in record.data) throw new Error("รูปแบบเอกสารในไฟล์ไม่ถูกต้อง");
       if (name === "users") {
-        const user = z.object({ uid: z.literal(record.id), email: z.string().email(), role: z.enum(["student", "admin_student", "admin_teacher", "admin", "top_admin"]), status: z.enum(["student", "leader", "teacher"]).optional(), year: z.number().int().min(0).max(5) }).safeParse(record.data);
+        const user = z.object({ uid: z.literal(record.id), email: z.string().email(), role: z.enum(["student", "admin_student", "admin_teacher", "admin", "top_admin"]), title: z.enum(["", "นาย", "นางสาว", "นาง"]).optional(), status: z.enum(["student", "leader", "teacher"]).optional(), year: z.number().int().min(0).max(5) }).safeParse(record.data);
         if (!user.success) throw new Error("ข้อมูลบัญชีผู้ใช้ในไฟล์ไม่ถูกต้อง");
       }
     }
@@ -118,4 +127,8 @@ export function validateRestoreAccounts(backup: BackupFile, currentUsers: Backup
 export function resetGroupData(data: BackupRecord["data"]): BackupRecord["data"] {
   const { checkStatus, checkedBy, checkedByName, checkedAt, ...kept } = data;
   return kept;
+}
+
+export function validateLegacyRestore(backup: BackupFile, current: BackupFile): void {
+  if (backup.version === 1 && NEW_COLLECTIONS.some(name => current.collections[name]?.length)) throw new Error("ไฟล์รุ่น 1 ไม่มีคะแนน เวรรายวัน และจดหมายใหม่ จึงกู้คืนทับระบบที่มีข้อมูลเหล่านี้ไม่ได้ กรุณาใช้ไฟล์รุ่น 2");
 }

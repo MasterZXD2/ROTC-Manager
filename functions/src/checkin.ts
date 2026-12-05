@@ -97,7 +97,9 @@ async function recordCheckin(opts: {
 
   await db.runTransaction(async (tx) => {
     await assertNotInMaintenance(tx);
-    const counter = await tx.get(counterRef);
+    const [counter, currentProfile, yearConfig, dutyDay] = await tx.getAll(counterRef, db.doc(`users/${uid}`), db.doc(`yearConfigs/year${profile.year}`), db.doc(`dutyDays/${dayKey}_${profile.year}`));
+    if (todayKeyBangkok() !== dayKey) throw new HttpsError("failed-precondition", "วันเปลี่ยนแล้ว กรุณาลองใหม่");
+    if (yearConfig.data()?.autoRotateEnabled && !currentProfile.data()?.isTester && !currentProfile.data()?.isTrafficRepair && !dutyDay.data()?.group?.memberUids?.includes(uid)) throw new HttpsError("permission-denied", "วันนี้ไม่ใช่เวรของคุณ");
     const used = (counter.data()?.count as number) ?? 0;
     if (used >= DAILY_CHECKIN_CAP) {
       throw new HttpsError("resource-exhausted", "วันนี้คุณทำหน้าที่จราจรเสร็จสิ้นแล้ว");

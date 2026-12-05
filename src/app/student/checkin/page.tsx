@@ -1,5 +1,6 @@
 "use client";
 
+import { useDutyAssignments } from "@/lib/use-duty-assignments";
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
@@ -34,6 +35,7 @@ function CheckinInner() {
   const [submitting, setSubmitting] = useState(false);
   const [justChecked, setJustChecked] = useState(false);
   const [tick, setTick] = useState(0);
+  const assignments = useDutyAssignments(userDoc?.year);
   const [groups, setGroups] = useState<GroupDoc[]>([]);
   const [checkinType, setCheckinType] = useState<"traffic" | "activity">("traffic");
 
@@ -52,13 +54,13 @@ function CheckinInner() {
 
   useEffect(() => {
     if (!userDoc) return;
-    const dayKey = todayKeyBangkok();
+    const dayKey = assignments.dayKey;
     const ref = doc(db(), `users/${userDoc.uid}/dailyCheckins/${dayKey}`);
     const unsub = onSnapshot(ref, (s) =>
       setTodayCount((s.data()?.count as number | undefined) ?? 0),
     );
     return () => unsub();
-  }, [userDoc]);
+  }, [userDoc, assignments.dayKey]);
 
   // กลุ่มจราจรของชั้นปี — ใช้หา "เวรปัจจุบัน"
   useEffect(() => {
@@ -73,12 +75,12 @@ function CheckinInner() {
   // กลุ่มของ user + เวรปัจจุบัน (กลุ่มแรกที่ยังไม่เช็ค เรียงตามเลข)
   const duty = useMemo(() => {
     if (!userDoc) return { myGroup: null, currentDuty: null, isMyTurn: false };
-    const sorted = [...groups].sort((a, b) => a.number - b.number);
-    const myGroup = sorted.find((g) => g.memberUids.includes(userDoc.uid)) ?? null;
-    const currentDuty = sorted.find((g) => !g.checkStatus) ?? null;
-    const isMyTurn = !!myGroup && !!currentDuty && myGroup.id === currentDuty.id;
+    const sorted = [...groups].sort((a, b) => (a.order ?? a.number) - (b.order ?? b.number));
+    const currentDuty = assignments.current(userDoc.year, sorted);
+    const myGroup = currentDuty?.memberUids.includes(userDoc.uid) ? currentDuty : sorted.find((g) => g.memberUids.includes(userDoc.uid)) ?? null;
+    const isMyTurn = !!currentDuty?.memberUids.includes(userDoc.uid);
     return { myGroup, currentDuty, isMyTurn };
-  }, [groups, userDoc]);
+  }, [groups, userDoc, assignments]);
 
   const activeSlot = useMemo(() => {
     if (!config) return null;

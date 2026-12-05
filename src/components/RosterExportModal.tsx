@@ -9,7 +9,7 @@ import { X, Download, FileSpreadsheet } from "lucide-react";
 import { downloadXlsx, todayStamp, buildSignInTemplateSheet, type Cell } from "@/lib/exports";
 import { toast } from "sonner";
 import type { UserDoc, UserStatus } from "@/lib/types";
-import { getUserStatus, USER_STATUS_LABEL } from "@/lib/profile";
+import { formatUserName, getUserStatus, USER_STATUS_LABEL } from "@/lib/profile";
 
 const ROLE_LABEL: Record<string, string> = {
   student: "นักเรียน",
@@ -55,6 +55,7 @@ export function RosterExportModal({ year, open, onClose }: Props) {
     new Set(COLUMNS.filter((c) => c.defaultOn).map((c) => c.key)),
   );
   const [extraBlanks, setExtraBlanks] = useState<string>("");
+  const [includeTitle, setIncludeTitle] = useState(true);
   const [includeSignIn, setIncludeSignIn] = useState(true);
 
   useEffect(() => {
@@ -120,7 +121,7 @@ export function RosterExportModal({ year, open, onClose }: Props) {
     }
     const headers = [...cols.map((c) => c.label), ...blankCols];
     const rows = students.map((u, i) => [
-      ...cols.map((c) => (c.key === "no" ? i + 1 : c.get(u))),
+      ...cols.map((c) => (c.key === "no" ? i + 1 : c.key === "fullName" ? formatUserName(u, includeTitle) : c.get(u))),
       ...blankCols.map(() => ""),
     ]);
     const colWidths = [
@@ -131,7 +132,7 @@ export function RosterExportModal({ year, open, onClose }: Props) {
     const sheets = [
       { name: `รายชื่อปี${year}`, headers, rows, colWidths },
       ...(includeSignIn
-        ? [buildSignInTemplateSheet({ year, students })]
+        ? [buildSignInTemplateSheet({ year, students: students.map(u => ({ ...u, fullName: formatUserName(u, includeTitle) })) })]
         : []),
     ];
     await downloadXlsx(`รายชื่อ-ปี${year}-${todayStamp()}`, sheets);
@@ -150,6 +151,7 @@ export function RosterExportModal({ year, open, onClose }: Props) {
           </Button>
         </div>
 
+        <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={includeTitle} onChange={e => setIncludeTitle(e.target.checked)} />แสดงคำนำหน้า นาย/นางสาว/นาง</label>
         <p className="mb-1.5 text-sm font-medium">
           เลือกสถานะที่ต้องการส่งออก (รวม {students.length} คน)
         </p>

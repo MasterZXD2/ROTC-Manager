@@ -276,7 +276,7 @@ function BackupSummary({ backup, reset = false }: { backup: BackupFile; reset?: 
           <caption className="sr-only">จำนวนข้อมูล{reset ? "ที่จะล้างและเก็บไว้" : "ในไฟล์สำรอง"}</caption>
           <thead className="bg-muted/50"><tr><th className="p-2">ข้อมูล</th><th className="p-2 text-right">รายการ</th>{reset && <th className="p-2">ผลลัพธ์</th>}</tr></thead>
           <tbody>{(reset ? [...KEPT_COLLECTIONS, ...TERM_COLLECTIONS] : COLLECTION_NAMES).map((name) => (
-            <tr key={name} className="border-t"><td className="p-2">{BACKUP_COLLECTIONS[name]}</td><td className="p-2 text-right tabular-nums">{backup.collections[name].length.toLocaleString("th-TH")}</td>{reset && <td className={`whitespace-nowrap p-2 ${KEPT_COLLECTIONS.includes(name) ? "text-primary" : "text-destructive"}`}>{KEPT_COLLECTIONS.includes(name) ? "เก็บไว้" : "ล้าง"}</td>}</tr>
+            <tr key={name} className="border-t"><td className="p-2">{BACKUP_COLLECTIONS[name]}</td><td className="p-2 text-right tabular-nums">{(backup.collections[name] ?? []).length.toLocaleString("th-TH")}</td>{reset && <td className={`whitespace-nowrap p-2 ${KEPT_COLLECTIONS.includes(name) ? "text-primary" : "text-destructive"}`}>{KEPT_COLLECTIONS.includes(name) ? "เก็บไว้" : "ล้าง"}</td>}</tr>
           ))}</tbody>
         </table>
       </div>

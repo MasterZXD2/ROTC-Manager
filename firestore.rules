@@ -35,6 +35,8 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/config/maintenance)
         && get(/databases/$(database)/documents/config/maintenance).data.active == true;
     }
+    function autoDuty(year) { return exists(/databases/$(database)/documents/yearConfigs/$("year" + string(year))) && get(/databases/$(database)/documents/yearConfigs/$("year" + string(year))).data.get("autoRotateEnabled", false); }
+    function validTitle(data) { return data.get("title", "") in ["", "นาย", "นางสาว", "นาง"]; }
     function canWriteNormally() { return !maintenanceActive(); }
     function maintenanceOwner() {
       let before = get(/databases/$(database)/documents/config/maintenance).data;
@@ -72,7 +74,7 @@ service cloud.firestore {
         "activities", "activityCheckins", "tasks", "taskCompletions", "dutyLogs",
         "attendanceExemptions", "activityExemptions", "characterEvaluations",
         "swapRequests", "sessions", "emergencyCodes", "activityEmergencyCodes",
-        "inviteCodes", "activityLogs"
+        "inviteCodes", "activityLogs", "conductPeriods", "conductBalances", "conductEntries", "conductStudentEntries", "dutyDays", "trafficRotationStates", "notifications"
       ];
       allow write: if maintenanceOwner() && collectionName == "config" && documentId != "maintenance";
     }
@@ -100,6 +102,39 @@ service cloud.firestore {
       allow read: if isTopAdmin();
     }
 
+
+    match /maintenanceWrites/{id} {
+      allow read: if isTopAdmin();
+      allow create: if isTopAdmin()
+        && request.resource.data.keys().hasOnly(["operationId", "startedAt", "finishedAt"])
+        && request.resource.data.operationId == id && request.resource.data.startedAt == request.time
+        && request.resource.data.finishedAt == null
+        && getAfter(/databases/$(database)/documents/config/maintenance).data.operationId == id
+        && getAfter(/databases/$(database)/documents/config/maintenance).data.active == true;
+      allow update: if isTopAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["finishedAt"])
+        && request.resource.data.finishedAt == request.time
+        && get(/databases/$(database)/documents/config/maintenance).data.operationId == id
+        && (getAfter(/databases/$(database)/documents/config/maintenance).data.active == false
+          || getAfter(/databases/$(database)/documents/config/maintenance).data.operationId != id);
+    }
+    function conductManager(year) { return isTopAdmin() || (isAdminLevel() && myYear() == year); }
+    match /conductPeriods/{id} { allow read: if isSignedIn(); }
+    match /conductBalances/{id} {
+      allow read: if isSignedIn() && (resource.data.studentUid == request.auth.uid || conductManager(resource.data.year));
+    }
+    match /conductEntries/{id} { allow read: if isSignedIn() && conductManager(resource.data.year); }
+    match /conductStudentEntries/{id} {
+      allow read: if isSignedIn() && (resource.data.studentUid == request.auth.uid || conductManager(resource.data.year));
+    }
+    match /dutyDays/{id} { allow read: if isSignedIn(); }
+    match /trafficRotationStates/{id} { allow read: if isTopAdmin(); }
+    match /notifications/{id} {
+      allow read: if isTopAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow update: if canWriteNormally() && isSignedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["readAt"])
+        && request.resource.data.readAt is timestamp && request.resource.data.readAt == request.time;
+    }
+
     // ===== users =====
     match /users/{uid} {
       allow get: if isSignedIn() && (
@@ -111,7 +146,7 @@ service cloud.firestore {
       // create — register ครั้งแรก
       // - role = "student" ปกติ
       // - bootstrap email สามารถ create ตัวเองเป็น top_admin
-      allow create: if canWriteNormally() && (self(uid)
+      allow create: if canWriteNormally() && validTitle(request.resource.data) && (self(uid)
         && request.resource.data.uid == uid
         && request.resource.data.email == request.auth.token.email
         && (
@@ -121,7 +156,7 @@ service cloud.firestore {
         && request.resource.data.get("status", "student") in ["student", "leader", "teacher"]
         && (request.resource.data.get("status", "student") == "student" || emailMatches(bootstrapEmail())));
 
-      allow update: if canWriteNormally() && (isSignedIn() && (
+      allow update: if canWriteNormally() && validTitle(request.resource.data) && (isSignedIn() && (
         // case 1: self update profile (อนุญาตเปลี่ยน year ตอน register)
         (self(uid)
           && request.resource.data.uid == resource.data.uid
@@ -203,8 +238,8 @@ service cloud.firestore {
     // ===== config/global =====
     match /config/{docId} {
       allow read: if isSignedIn();
-      allow create: if docId != "maintenance" && canWriteNormally() && (isTopAdmin() || emailMatches(bootstrapEmail()));
-      allow update, delete: if docId != "maintenance" && canWriteNormally() && (isTopAdmin());
+      allow create: if !(docId in ["maintenance", "conduct"]) && canWriteNormally() && (isTopAdmin() || emailMatches(bootstrapEmail()));
+      allow update, delete: if !(docId in ["maintenance", "conduct"]) && canWriteNormally() && (isTopAdmin());
     }
 
     // ===== checkins =====
@@ -342,7 +377,17 @@ service cloud.firestore {
     match /yearConfigs/{yearId} {
       allow read: if isSignedIn();
 
-      allow create, update: if canWriteNormally() && (isSignedIn()
+      allow create: if !request.resource.data.keys().hasAny(["autoRotateEnabled", "autoRotateFromDay", "holidayDates", "autoRotateError"]) && canWriteNormally() && (isSignedIn()
+        && request.resource.data.year is int
+        && request.resource.data.passingPercent is int
+        && request.resource.data.passingPercent >= 0
+        && request.resource.data.passingPercent <= 100
+        && (
+          isTopAdmin()
+          || (isAdminTeacher() && request.resource.data.year == myYear())
+        ));
+
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(["autoRotateEnabled", "autoRotateFromDay", "holidayDates", "autoRotateError"]) && canWriteNormally() && (isSignedIn()
         && request.resource.data.year is int
         && request.resource.data.passingPercent is int
         && request.resource.data.passingPercent >= 0
@@ -362,6 +407,7 @@ service cloud.firestore {
 
       // create/update — admin_teacher (ในชั้นปีตัวเอง) + top_admin
       allow create, update: if canWriteNormally() && (isSignedIn()
+        && validTitle(request.resource.data)
         && request.resource.data.studentId == studentId
         && request.resource.data.year is int
         && request.resource.data.year >= 1
@@ -390,7 +436,7 @@ service cloud.firestore {
         && request.resource.data.memberUids is list
         && request.resource.data.members is list);
 
-      allow update: if canWriteNormally() && ((isAdminTeacher() || isTopAdmin())
+      allow update: if (!autoDuty(resource.data.year) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(["checkStatus", "checkedBy", "checkedByName", "checkedAt"])) && canWriteNormally() && ((isAdminTeacher() || isTopAdmin())
         && request.resource.data.id == groupId
         && request.resource.data.number is int
         && request.resource.data.number >= 1
@@ -399,7 +445,7 @@ service cloud.firestore {
         && request.resource.data.members is list);
 
       // admin_student เช็คได้ทุกกลุ่ม — เฉพาะ field เช็ค (ไม่ให้แก้รายชื่อสมาชิก)
-      allow update: if canWriteNormally() && (isAdminStudent()
+      allow update: if (!autoDuty(resource.data.year) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(["checkStatus", "checkedBy", "checkedByName", "checkedAt"])) && canWriteNormally() && (isAdminStudent()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
              ["checkStatus", "checkedBy", "checkedByName", "checkedAt", "updatedAt"]
            ));
@@ -430,30 +476,9 @@ service cloud.firestore {
     }
 
     // ===== activityLogs/{logId} — บันทึกการกระทำทั้งหมด (checkin, เวร, tasks, role change) =====
-    match /activityLogs/{logId} {
-      // อ่าน — admin อ่านของชั้นปีตัวเอง, top_admin อ่านทั้งหมด
-      allow get: if isSignedIn() && (
-        isTopAdmin()
-        || (isAnyAdmin() && (!("year" in resource.data) || resource.data.year == myYear()))
-      );
-      allow list: if isAnyAdmin();
-
-      // create — ทุกคนที่ login เขียนได้ (log การกระทำตัวเอง)
-      allow create: if canWriteNormally() && (isSignedIn()
-        && request.resource.data.id == logId
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.timestamp >= request.time.toMillis() - 5000
-        && request.resource.data.timestamp <= request.time.toMillis() + 5000
-        && request.resource.data.type in [
-          "checkin", "duty_session", "task_check", "task_create", "task_update", "task_delete",
-          "swap_request", "swap_approve", "swap_reject",
-          "group_create", "group_update", "group_delete",
-          "role_change", "delete_user", "config_change"
-        ]);
-
-      allow update: if canWriteNormally() && (false);
-      // delete — top_admin ลบได้ (cleanup เก่ากว่า 90 วัน)
-      allow delete: if canWriteNormally() && (isTopAdmin());
+    match /activityLogs/{id} {
+      allow read: if isTopAdmin() || (isAdminLevel() && resource.data.year == myYear());
+      allow delete: if canWriteNormally() && isTopAdmin() && resource.data.timestamp <= request.time.toMillis() - 15 * 86400000;
     }
 
     // ===== dutyLogs/{dayKey_groupId} — ประวัติเวรรายวัน (กลุ่มไหนเข้าเวรวันไหน) =====

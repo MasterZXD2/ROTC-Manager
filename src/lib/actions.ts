@@ -3,7 +3,7 @@
 import {
   collection, doc, getDoc, runTransaction, setDoc, deleteDoc, getDocs, query, where, limit, writeBatch, updateDoc, deleteField,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { db, firebaseApp, getFunctions, httpsCallable } from "./firebase";
 import {
   distanceMeters, hhmmToMinutes, nowMinutesBangkok, todayKeyBangkok, googleMapsLink,
 } from "./utils";
@@ -44,40 +44,17 @@ function genCode(): string {
   return String(arr[0] % 900000 + 100000);
 }
 
-async function logActivity(
-  userId: string,
-  userName: string,
-  type: string,
-  details: Record<string, any>,
-  year?: number,
-) {
-  const logRef = doc(collection(db(), "activityLogs"));
-  const now = Date.now();
-
-  // Firestore ไม่รับค่า undefined — กรองออกจาก details
-  const cleanDetails: Record<string, any> = {};
-  for (const [k, v] of Object.entries(details)) {
-    if (v !== undefined) cleanDetails[k] = v;
-  }
-
-  const payload: Record<string, any> = {
-    id: logRef.id,
-    userId,
-    userName,
-    type,
-    timestamp: now,
-    details: cleanDetails,
-  };
-  if (year !== undefined) payload.year = year;
-
-  await setDoc(logRef, payload);
-}
-
 /* ---------- submit check-in (GPS) ---------- */
 
 /** หากลุ่มที่ user สังกัด + กลุ่มที่เป็น "เวรปัจจุบัน" ของชั้นปีนั้น
  *  เวรปัจจุบัน = กลุ่มแรกที่ยังไม่เช็ค (checkStatus=null) เรียงตามเลขกลุ่ม */
 async function findDutyForUser(uid: string, year: number) {
+  const config = await getDoc(doc(db(), "yearConfigs", `year${year}`));
+  if (config.data()?.autoRotateEnabled) {
+    const day = await getDoc(doc(db(), "dutyDays", `${todayKeyBangkok()}_${year}`));
+    const currentDuty = (day.data()?.group ?? null) as GroupDoc | null;
+    return {currentDuty, myGroup: currentDuty?.memberUids.includes(uid) ? currentDuty : null};
+  }
   // 1. หากลุ่มของ user (ในชั้นปีตัวเอง)
   const myGroupQ = query(
     collection(db(), "groups"),
@@ -152,7 +129,9 @@ export async function submitCheckin(
   let phase: "in" | "out" = "in";
 
   await runTransaction(db(), async (tx) => {
-    const counter = await tx.get(counterRef);
+    if (todayKeyBangkok() !== dayKey) throw new Error("วันเปลี่ยนแล้ว กรุณาลองเช็คอินใหม่");
+    const [counter, liveProfile, yearConfig, dutyDay] = await Promise.all([tx.get(counterRef),tx.get(doc(db(), "users", uid)),tx.get(doc(db(), "yearConfigs", `year${profile.year}`)),tx.get(doc(db(), "dutyDays", `${dayKey}_${profile.year}`))]);
+    if (yearConfig.data()?.autoRotateEnabled && !liveProfile.data()?.isTester && !liveProfile.data()?.isTrafficRepair && !dutyDay.data()?.group?.memberUids?.includes(uid)) throw new Error("วันนี้ไม่ใช่เวรของคุณ");
     const used = (counter.data()?.count as number | undefined) ?? 0;
     if (!isTester && used >= 2)
       throw new Error("วันนี้คุณทำหน้าที่จราจรเสร็จสิ้นแล้ว");
@@ -187,25 +166,6 @@ export async function submitCheckin(
     }
   });
 
-  // log activity — ไม่ให้ log fail มาทำ checkin ที่สำเร็จแล้วพัง
-  try {
-    await logActivity(
-      uid,
-      profile.fullName || profile.email,
-      "checkin",
-      {
-        fullName: profile.fullName,
-        classroom: profile.classroom,
-        method: isTester ? "tester" : "gps",
-        phase,
-        groupName: duty.myGroup ? `กลุ่ม ${duty.myGroup.number}` : (isTrafficRepair ? "กำลังซ่อม" : undefined),
-        trafficRepair: isTrafficRepair,
-      },
-      profile.year,
-    );
-  } catch (e) {
-    console.error("logActivity (checkin) failed:", e);
-  }
 }
 
 /* ---------- emergency code ---------- */
@@ -302,23 +262,6 @@ export async function submitCheckinWithCode(
     }
   });
 
-  // log activity — เช็คอินด้วยรหัสฉุกเฉินก็ต้องขึ้นใน Activity Log
-  try {
-    await logActivity(
-      uid,
-      profile.fullName || profile.email,
-      "checkin",
-      {
-        fullName: profile.fullName,
-        classroom: profile.classroom,
-        method: "emergency_code",
-        phase,
-      },
-      profile.year,
-    );
-  } catch (e) {
-    console.error("logActivity (checkin code) failed:", e);
-  }
 }
 
 /* ---------- role management ---------- */
@@ -341,15 +284,6 @@ export async function setUserRole(
     { ...target, role, updatedAt: Date.now() },
     { merge: true },
   );
-
-  // log activity
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "role_change",
-    { targetName: target.fullName || target.email, newRole: role },
-    target.year,
-  );
 }
 
 /** เปลี่ยนสถานะ (นักเรียน/ครู) — แยกจากสิทธิ์ เฉพาะ Top Admin เท่านั้น */
@@ -367,14 +301,6 @@ export async function setUserStatus(
     doc(db(), "users", targetUid),
     { ...target, status, updatedAt: Date.now() },
     { merge: true },
-  );
-
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "status_change",
-    { targetName: target.fullName || target.email, newStatus: status },
-    target.year,
   );
 }
 
@@ -473,6 +399,7 @@ export async function setUserTrafficRepair(
 /* ---------- profile edit (admin_teacher / top_admin) ---------- */
 
 export interface ProfilePatch {
+  title?: string;
   fullName?: string;
   nickname?: string;
   classroom?: string;
@@ -497,6 +424,7 @@ export async function updateStudentProfile(
       throw new Error("แก้ได้เฉพาะนักเรียนในชั้นปีตัวเอง");
   }
 
+  if (patch.title !== undefined && !["", "นาย", "นางสาว", "นาง"].includes(patch.title)) throw new Error("คำนำหน้าไม่ถูกต้อง");
   if (patch.year !== undefined && (patch.year < 1 || patch.year > 5))
     throw new Error("ชั้นปีต้องอยู่ระหว่าง 1-5");
   if (patch.studentId !== undefined && !/^\d{4,12}$/.test(patch.studentId))
@@ -564,15 +492,6 @@ export async function deleteUserAndCheckins(
 
   // ลบ user doc สุดท้าย
   await deleteDoc(doc(db(), "users", targetUid));
-
-  // log activity
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "delete_user",
-    { targetName: target.fullName || target.email },
-    target.year,
-  );
 }
 
 /* ---------- manual cleanup (Top Admin กดเอง) ---------- */
@@ -601,7 +520,7 @@ export async function cleanupOldCheckins(retentionDays: number): Promise<number>
   while (true) {
     const q = query(
       collection(db(), "activityLogs"),
-      where("timestamp", "<", cutoff),
+      where("timestamp", "<", Date.now() - 15 * 86400000),
       limit(400),
     );
     const snap = await getDocs(q);
@@ -655,15 +574,6 @@ export async function createTask(
     createdAt: now,
   });
 
-  // log activity
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "task_create",
-    { taskName: args.name.trim() },
-    args.year,
-  );
-
   return ref.id;
 }
 
@@ -693,15 +603,6 @@ export async function deleteTask(callerUid: string, taskId: string): Promise<voi
     if (snap.size < 400) break;
   }
   await deleteDoc(doc(db(), "tasks", taskId));
-
-  // log activity
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "task_delete",
-    { taskName: task.name },
-    task.year,
-  );
 }
 
 export async function toggleTaskCompletion(
@@ -727,19 +628,6 @@ export async function toggleTaskCompletion(
     checkedAt: Date.now(),
   });
 
-  // log activity
-  const student = await loadProfile(args.studentUid);
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "task_check",
-    {
-      taskName: args.taskName,
-      studentName: student.fullName || student.email,
-      done: args.done,
-    },
-    args.year,
-  );
 }
 
 /* ---------- year config (passing percent) ---------- */
@@ -763,12 +651,13 @@ export async function setYearPassingPercent(
     passingPercent: Math.round(passingPercent),
     updatedBy: caller.uid,
     updatedAt: Date.now(),
-  });
+  }, { merge: true });
 }
 
 /* ---------- pending students (bulk import) ---------- */
 
 export interface PendingStudentInput {
+  title?: string;
   studentId: string;
   fullName: string;
   nickname?: string;
@@ -800,6 +689,9 @@ export async function bulkUpsertPendingStudents(
         skipped++;
         continue;
       }
+      if (r.title && !["นาย", "นางสาว", "นาง"].includes(r.title)) {
+        errors.push(`${r.studentId}: คำนำหน้าไม่ถูกต้อง`); skipped++; continue;
+      }
       if (!r.fullName.trim()) {
         errors.push(`${r.studentId}: ไม่มีชื่อ-นามสกุล`);
         skipped++;
@@ -817,6 +709,7 @@ export async function bulkUpsertPendingStudents(
       }
       batch.set(doc(db(), "pendingStudents", r.studentId), {
         studentId: r.studentId,
+        ...(r.title ? { title: r.title } : {}),
         fullName: r.fullName.trim(),
         nickname: r.nickname?.trim() ?? "",
         classroom: r.classroom?.trim() ?? "",
@@ -838,6 +731,7 @@ export async function lookupPendingStudent(studentId: string) {
   const snap = await getDoc(doc(db(), "pendingStudents", studentId));
   if (!snap.exists()) return null;
   return snap.data() as {
+    title?: "นาย" | "นางสาว" | "นาง";
     studentId: string;
     fullName: string;
     nickname: string;
@@ -879,15 +773,6 @@ export async function createGroup(
     updatedAt: now,
   });
 
-  // log activity
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "group_create",
-    { groupNumber: args.number, year: args.year },
-    args.year,
-  );
-
   return ref.id;
 }
 
@@ -911,34 +796,13 @@ export async function renameGroup(
     updatedAt: Date.now(),
   });
 
-  // log activity
-  const caller = await loadProfile(callerUid);
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "group_update",
-    { groupNumber: number, year },
-    year,
-  );
 }
 
 export async function deleteGroup(callerUid: string, groupId: string): Promise<void> {
   await ensureAdminLevel(callerUid);
-  const groupSnap = await getDoc(doc(db(), "groups", groupId));
-  const groupNumber = groupSnap.exists() ? (groupSnap.data() as any).number : 0;
-  const groupYear = groupSnap.exists() ? (groupSnap.data() as any).year : undefined;
 
   await deleteDoc(doc(db(), "groups", groupId));
 
-  // log activity
-  const caller = await loadProfile(callerUid);
-  await logActivity(
-    callerUid,
-    caller.fullName || caller.email,
-    "group_delete",
-    { groupNumber },
-    groupYear,
-  );
 }
 
 export async function checkGroup(
@@ -951,6 +815,9 @@ export async function checkGroup(
   const snap = await getDoc(ref);
   if (!snap.exists()) throw new Error("ไม่พบกลุ่ม");
   const cur = snap.data() as GroupDoc;
+  if ((await getDoc(doc(db(), "yearConfigs", `year${cur.year}`))).data()?.autoRotateEnabled) {
+    await httpsCallable(getFunctions(firebaseApp(), "asia-southeast1"), "markDutyDay")({year:cur.year,dayKey:todayKeyBangkok(),groupId,status}); return;
+  }
   const now = Date.now();
   const dayKey = todayKeyBangkok();
 
@@ -991,6 +858,11 @@ export async function uncheckGroup(
   const ref = doc(db(), "groups", groupId);
   const snap = await getDoc(ref);
   if (!snap.exists()) throw new Error("ไม่พบกลุ่ม");
+
+  const groupYear = snap.data().year;
+  if ((await getDoc(doc(db(), "yearConfigs", `year${groupYear}`))).data()?.autoRotateEnabled) {
+    await httpsCallable(getFunctions(firebaseApp(), "asia-southeast1"), "markDutyDay")({year:groupYear,dayKey:todayKeyBangkok(),groupId,status:null}); return;
+  }
 
   // ใช้ updateDoc + deleteField แทน setDoc({...undefined}) — Firestore ไม่รับ undefined
   await updateDoc(ref, {

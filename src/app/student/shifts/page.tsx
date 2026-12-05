@@ -1,5 +1,6 @@
 "use client";
 
+import { useDutyAssignments } from "@/lib/use-duty-assignments";
 import { useEffect, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -12,6 +13,7 @@ import type { GroupDoc } from "@/lib/types";
 
 function ShiftsInner() {
   const { userDoc } = useAuth();
+  const assignments = useDutyAssignments(userDoc?.year);
   const [myGroup, setMyGroup] = useState<GroupDoc | null>(null);
   const [allGroups, setAllGroups] = useState<GroupDoc[]>([]);
 
@@ -44,9 +46,8 @@ function ShiftsInner() {
   }, [userDoc]);
 
   // หากลุ่มปัจจุบัน = กลุ่มแรกที่ยังไม่เช็ค
-  const currentGroup = allGroups.find((g) => !g.checkStatus);
-  const currentIndex = currentGroup ? allGroups.indexOf(currentGroup) : -1;
-  const nextGroup = currentIndex >= 0 ? allGroups[currentIndex + 1] : null;
+  const currentGroup = assignments.current(userDoc?.year ?? 0, allGroups);
+  const nextGroup = assignments.next(userDoc?.year ?? 0, allGroups);
 
   return (
     <main className="mx-auto max-w-md p-4 pb-24">

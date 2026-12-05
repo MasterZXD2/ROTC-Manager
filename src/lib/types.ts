@@ -16,6 +16,7 @@ export interface UserDoc {
   role: Role;
   /** ถ้าไม่มีค่า จะคำนวณจาก role (ดู getUserStatus ใน lib/profile.ts) */
   status?: UserStatus;
+  title?: "นาย" | "นางสาว" | "นาง";
   fullName: string;
   nickname: string;
   classroom: string;
@@ -148,6 +149,7 @@ export const DEFAULT_PASSING_PERCENT = 80;
 /** ข้อมูลนักเรียนที่ admin pre-create ไว้ก่อน (รอนักเรียนมา login)
  *  docId = studentId — ตอน register กรอก studentId ระบบจะ auto-fill ฟอร์ม */
 export interface PendingStudentDoc {
+  title?: "นาย" | "นางสาว" | "นาง";
   studentId: string;
   fullName: string;
   nickname?: string;

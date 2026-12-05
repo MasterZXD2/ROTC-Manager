@@ -18,6 +18,7 @@ import type { GlobalConfig } from "@/lib/types";
 import { toast } from "sonner";
 
 const schema = z.object({
+  title: z.enum(["นาย", "นางสาว", "นาง"], { errorMap: () => ({ message: "กรุณาเลือกคำนำหน้า" }) }),
   fullName: z.string().min(2, "กรุณากรอกชื่อ-นามสกุล"),
   nickname: z.string().min(1, "กรุณากรอกชื่อเล่น"),
   classroom: z.string().min(1, "กรุณากรอกห้อง/ชั้น"),
@@ -92,6 +93,7 @@ export default function RegisterPage() {
         const p = await lookupPendingStudent(watchStudentId);
         if (cancelled || !p) return;
         if (codeYear && p.year !== codeYear) return;
+        if (p.title) setValue("title", p.title);
         setValue("fullName", p.fullName, { shouldValidate: true });
         if (p.nickname) setValue("nickname", p.nickname, { shouldValidate: true });
         if (p.classroom) setValue("classroom", p.classroom, { shouldValidate: true });
@@ -233,6 +235,12 @@ export default function RegisterPage() {
       )}
 
       <form onSubmit={onSubmit} className="space-y-4">
+        <Field label="คำนำหน้า" error={errors.title?.message}>
+          <select {...register("title")} aria-label="คำนำหน้า" className="h-11 w-full rounded-lg border bg-background px-3">
+            <option value="">เลือกคำนำหน้า</option>
+            {["นาย", "นางสาว", "นาง"].map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
         <Field label="ชื่อ-นามสกุล" error={errors.fullName?.message}>
           <Input {...register("fullName")} placeholder="เช่น สมชาย ใจดี" />
         </Field>

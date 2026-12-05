@@ -7,6 +7,7 @@ import { ThemeProvider } from "./theme-context";
 import { PwaRegister } from "@/components/PwaRegister";
 import { ToastProvider } from "@/components/ToastProvider";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
+import { NotificationBell } from "@/components/NotificationBell";
 import { MaintenanceNotice } from "@/components/MaintenanceNotice";
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -26,6 +27,7 @@ export function Providers({ children }: { children: ReactNode }) {
             <PwaRegister />
             <ToastProvider />
             <MaintenanceNotice />
+            <NotificationBell />
             {children}
           </ConfirmProvider>
         </AuthProvider>

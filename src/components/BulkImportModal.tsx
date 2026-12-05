@@ -38,6 +38,7 @@ const newRid = () => `r${++RID}`;
 
 function validate(r: Omit<Row, "rid" | "selected" | "ok" | "error">, lockYear: boolean, defaultYear: number): { ok: boolean; error?: string } {
   if (!/^\d{4,12}$/.test(r.studentId)) return { ok: false, error: "รหัสนักเรียนผิด" };
+  if (r.title && !["นาย", "นางสาว", "นาง"].includes(r.title)) return { ok: false, error: "คำนำหน้าไม่ถูกต้อง" };
   if (!r.fullName.trim()) return { ok: false, error: "ขาดชื่อ" };
   if (![1, 2, 3, 4, 5].includes(r.year)) return { ok: false, error: "ชั้นปีผิด" };
   if (lockYear && r.year !== defaultYear) return { ok: false, error: `จำกัดปี ${defaultYear}` };
@@ -57,12 +58,12 @@ export function BulkImportModal({
   const downloadTemplate = async () => {
     await downloadXlsx("template-นักเรียน", [{
       name: "template",
-      headers: ["studentId", "fullName", "nickname", "classroom", "year"],
+      headers: ["studentId", "fullName", "nickname", "classroom", "year", "title"],
       rows: [
-        ["12345", "สมชาย ใจดี", "ชาย", "4/2", defaultYear],
-        ["12346", "สมหญิง ใจงาม", "หญิง", "4/2", defaultYear],
+        ["12345", "สมชาย ใจดี", "ชาย", "4/2", defaultYear, "นาย"],
+        ["12346", "สมหญิง ใจงาม", "หญิง", "4/2", defaultYear, "นางสาว"],
       ],
-      colWidths: [12, 28, 12, 10, 6],
+      colWidths: [12, 28, 12, 10, 6, 12],
     }]);
   };
 
@@ -122,14 +123,15 @@ export function BulkImportModal({
 
       const parsed: Row[] = data.map((r) => {
         const studentId = String(r.studentId ?? r["เลข นร."] ?? r["รหัสนักเรียน"] ?? "").trim();
+        const title = String(r.title ?? r["คำนำหน้า"] ?? "").trim();
         const fullName = String(r.fullName ?? r["ชื่อ"] ?? r["ชื่อ-นามสกุล"] ?? "").trim();
         const nickname = String(r.nickname ?? r["ชื่อเล่น"] ?? "").trim();
         const classroom = String(r.classroom ?? r["ห้อง"] ?? r["ห้อง/ชั้น"] ?? "").trim();
         const yearRaw = r.year ?? r["ชั้นปี"] ?? r["ปี"] ?? defaultYear;
         const year = Number(yearRaw) || 0;
 
-        const v = validate({ studentId, fullName, nickname, classroom, year }, lockYear, defaultYear);
-        return { rid: newRid(), studentId, fullName, nickname, classroom, year, selected: v.ok, ...v };
+        const v = validate({ studentId, title, fullName, nickname, classroom, year }, lockYear, defaultYear);
+        return { rid: newRid(), studentId, title, fullName, nickname, classroom, year, selected: v.ok, ...v };
       });
 
       const okCount = parsed.filter((r) => r.ok).length;
@@ -141,6 +143,7 @@ export function BulkImportModal({
         context: { kind: "import", target: "students", callerUid, defaultYear, lockYear },
         columns: [
           { key: "studentId", label: "เลข นร.", width: 120 },
+          { key: "title", label: "คำนำหน้า", width: 110, type: "select", options: ["", "นาย", "นางสาว", "นาง"].map(value => ({ value, label: value || "ยังไม่ระบุ" })) },
           { key: "fullName", label: "ชื่อ-นามสกุล", width: 220 },
           { key: "nickname", label: "ชื่อเล่น", width: 100 },
           { key: "classroom", label: "ห้อง", width: 100 },
@@ -155,6 +158,7 @@ export function BulkImportModal({
         ],
         rows: parsed.map((r) => ({
           studentId: r.studentId,
+          title: r.title ?? "",
           fullName: r.fullName,
           nickname: r.nickname ?? "",
           classroom: r.classroom ?? "",
@@ -253,7 +257,7 @@ export function BulkImportModal({
           <CardContent className="p-3 space-y-2">
             <p className="text-sm">
               <FileSpreadsheet className="inline h-4 w-4 mr-1 text-blue-700" />
-              คอลัมน์: <code className="text-xs">studentId, fullName, nickname, classroom, year</code>
+              คอลัมน์: <code className="text-xs">studentId, title, fullName, nickname, classroom, year</code>
             </p>
             <p className="text-xs text-muted-foreground">
               นักเรียนที่ pre-create เมื่อมา register ระบบจะ auto-fill ฟอร์มจากรหัส นร.
@@ -342,6 +346,7 @@ export function BulkImportModal({
                         />
                       </th>
                       <th className="px-1 py-1.5">เลข นร.</th>
+                      <th className="px-1 py-1.5">คำนำหน้า</th>
                       <th className="px-1 py-1.5">ชื่อ</th>
                       <th className="px-1 py-1.5">ชื่อเล่น</th>
                       <th className="px-1 py-1.5">ห้อง</th>
@@ -369,6 +374,7 @@ export function BulkImportModal({
                             className="h-8 w-24 rounded border bg-background px-2"
                           />
                         </td>
+                        <td className="px-1 py-1"><select aria-label="คำนำหน้า" value={r.title ?? ""} onChange={e => setRow(r.rid, {title:e.target.value})} className="h-8 rounded border bg-background px-1"><option value="">ยังไม่ระบุ</option>{["นาย","นางสาว","นาง"].map(t=><option key={t}>{t}</option>)}</select></td>
                         <td className="px-1 py-1">
                           <input
                             value={r.fullName}

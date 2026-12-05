@@ -20,6 +20,7 @@ interface Props {
 
 export function EditUserModal({ callerUid, callerRole, user, open, onClose }: Props) {
   const confirm = useConfirm();
+  const [title, setTitle] = useState(user.title ?? "");
   const [fullName, setFullName] = useState(user.fullName);
   const [nickname, setNickname] = useState(user.nickname);
   const [classroom, setClassroom] = useState(user.classroom);
@@ -29,6 +30,7 @@ export function EditUserModal({ callerUid, callerRole, user, open, onClose }: Pr
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
+    setTitle(user.title ?? "");
     setFullName(user.fullName);
     setNickname(user.nickname);
     setClassroom(user.classroom);
@@ -52,7 +54,7 @@ export function EditUserModal({ callerUid, callerRole, user, open, onClose }: Pr
     setBusy(true);
     setErr(null);
     try {
-      const patch: ProfilePatch = { fullName, nickname, classroom, studentId, year };
+      const patch: ProfilePatch = { fullName, nickname, classroom, studentId, year, title };
       await updateStudentProfile(callerUid, user.uid, patch);
       toast.success("บันทึกข้อมูลแล้ว");
       onClose();
@@ -82,6 +84,12 @@ export function EditUserModal({ callerUid, callerRole, user, open, onClose }: Pr
         </div>
 
         <div className="space-y-3">
+          <Field label="คำนำหน้า">
+            <select value={title} onChange={e => setTitle(e.target.value)} aria-label="คำนำหน้า" className="h-11 w-full rounded-lg border bg-background px-3">
+              <option value="">ยังไม่ระบุ</option>
+              {["นาย", "นางสาว", "นาง"].map(t => <option key={t}>{t}</option>)}
+            </select>
+          </Field>
           <Field label="ชื่อ-นามสกุล">
             <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
           </Field>

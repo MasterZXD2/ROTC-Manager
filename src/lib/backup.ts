@@ -2,12 +2,12 @@
 
 import {
   collection, collectionGroup, doc, getDocFromServer, getDocsFromServer, runTransaction,
-  Timestamp, type DocumentReference, type DocumentData,
+  Timestamp, serverTimestamp, type DocumentReference, type DocumentData,
 } from "firebase/firestore";
 import { auth, db, firebaseApp } from "./firebase";
 import {
   COLLECTION_NAMES, TERM_COLLECTIONS, BACKUP_COLLECTIONS, createBackup, validateBackup,
-  validateRestoreAccounts, resetGroupData,
+  validateRestoreAccounts, validateLegacyRestore, resetGroupData,
   type BackupCollection, type BackupFile, type BackupRecord, type JsonValue,
 } from "./backup-format";
 
@@ -53,6 +53,7 @@ export async function releaseMaintenance(uid: string, operationId: string): Prom
     const ref = doc(db(), "config", "maintenance");
     const state = (await tx.get(ref)).data();
     if (state?.operationId !== operationId) throw new Error("มีงานใหม่เริ่มขึ้นแล้ว กรุณารีเฟรชสถานะ");
+    tx.set(doc(db(), "maintenanceWrites", operationId), {finishedAt: serverTimestamp()}, {merge:true});
     tx.set(ref, { active: false, ownerUid: uid, operation: "", operationId, writeSequence: 0, updatedAt: Date.now() });
   });
 }
@@ -68,6 +69,8 @@ async function acquireMaintenance(uid: string, operation: string, previousOperat
         throw new Error("สถานะงานเปลี่ยนไป กรุณารีเฟรชและตรวจสอบอีกครั้ง");
       }
     } else if (state.data()?.active) throw new Error("มีงานจัดการข้อมูลค้างอยู่ กรุณาตรวจสถานะก่อนเริ่มงานใหม่");
+    if (previousOperationId) tx.set(doc(db(), "maintenanceWrites", previousOperationId), {finishedAt:serverTimestamp()}, {merge:true});
+    tx.set(doc(db(), "maintenanceWrites", operationId), {operationId, startedAt:serverTimestamp(), finishedAt:null});
     tx.set(ref, { active: true, ownerUid: uid, operation, operationId, writeSequence: 0, updatedAt: Date.now() });
   });
   return operationId;
@@ -117,7 +120,7 @@ export async function readBackupFile(text: string): Promise<BackupFile> {
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new Error("อ่านไฟล์ไม่ได้ กรุณาเลือกไฟล์สำรอง .json ที่ดาวน์โหลดจากระบบนี้"); }
   const backup = await validateBackup(value, firebaseApp().options.projectId!);
-  for (const name of COLLECTION_NAMES) for (const record of backup.collections[name]) decodeBackupValue(record.data);
+  for (const name of COLLECTION_NAMES) for (const record of backup.collections[name] ?? []) decodeBackupValue(record.data);
   return backup;
 }
 
@@ -148,7 +151,7 @@ function sameCollections(a: BackupFile, b: BackupFile): boolean {
   const sortKeys = (value: unknown): unknown => Array.isArray(value) ? value.map(sortKeys)
     : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, v]) => [key, sortKeys(v)])) : value;
   const canonical = (file: BackupFile) => JSON.stringify(sortKeys(COLLECTION_NAMES.map((name) => [name,
-    [...file.collections[name]].sort((x, y) => x.id.localeCompare(y.id)),
+    [...(file.collections[name] ?? [])].sort((x, y) => x.id.localeCompare(y.id)),
   ])));
   return canonical(a) === canonical(b);
 }
@@ -178,17 +181,18 @@ export async function restoreBackup(uid: string, backup: BackupFile, prepared: P
   await validateBackup(backup, firebaseApp().options.projectId!);
   await requireMaintenance(uid, "restore", operationId);
   validateRestoreAccounts(backup, safetyBackup.collections.users, uid);
+  validateLegacyRestore(backup, safetyBackup);
   const current = await readAll(progress);
   if (!sameCollections(current, safetyBackup)) throw new Error("ข้อมูลเปลี่ยนหลังสำรอง กรุณายกเลิกแล้วเตรียมไฟล์ใหม่");
   // Decode every record before the first write, so malformed values cannot cause a partial restore.
-  for (const name of COLLECTION_NAMES) for (const record of backup.collections[name]) decodeBackupValue(record.data);
+  for (const name of COLLECTION_NAMES) for (const record of backup.collections[name] ?? []) decodeBackupValue(record.data);
   for (const name of COLLECTION_NAMES) {
     progress(`กำลังกู้คืน: ${BACKUP_COLLECTIONS[name]}`);
-    await commitRecords(uid, operationId, name, backup.collections[name], false);
+    await commitRecords(uid, operationId, name, backup.collections[name] ?? [], false);
   }
   // Delete counters before user profiles, since Firestore does not cascade subcollections.
   for (const name of [...COLLECTION_NAMES].sort((a, b) => Number(a === "users") - Number(b === "users"))) {
-    const ids = new Set(backup.collections[name].map((r) => r.id));
+    const ids = new Set((backup.collections[name] ?? []).map((r) => r.id));
     progress(`กำลังตรวจข้อมูลส่วนเกิน: ${BACKUP_COLLECTIONS[name]}`);
     await commitRecords(uid, operationId, name, safetyBackup.collections[name].filter((r) => !ids.has(r.id)), true);
   }

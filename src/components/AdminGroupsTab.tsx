@@ -1,5 +1,7 @@
 "use client";
 
+import { useDutyAssignments } from "@/lib/use-duty-assignments";
+import { DutyRotationSettings } from "@/components/DutyRotationSettings";
 import { useEffect, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -36,6 +38,7 @@ export function AdminGroupsTab({
   const confirm = useConfirm();
 
   const activeYear = isTopAdmin ? selectedYear : userDoc.year;
+  const assignments = useDutyAssignments(activeYear);
 
   useEffect(() => {
     const q = query(collection(db(), "groups"), where("year", "==", activeYear));
@@ -98,8 +101,8 @@ export function AdminGroupsTab({
   };
 
   // หากลุ่มปัจจุบัน = กลุ่มแรกที่ยังไม่เช็ค
-  const currentGroup = groups.find((g) => !g.checkStatus);
-  const nextGroup = currentGroup ? groups[groups.indexOf(currentGroup) + 1] : null;
+  const currentGroup = assignments.current(activeYear, groups);
+  const nextGroup = assignments.next(activeYear, groups);
 
   // ลากเปลี่ยนตำแหน่งกลุ่ม (เฉพาะครู)
   const handleDrop = async (targetIndex: number) => {
@@ -124,6 +127,8 @@ export function AdminGroupsTab({
 
   return (
     <div className="space-y-3">
+      {isTeacher && <DutyRotationSettings year={activeYear}/>}
+      {assignments.error && <p role="alert">โหลดเวรไม่สำเร็จ: {assignments.error}</p>}
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">กลุ่มจราจร</h2>
         <div className="flex gap-2">
@@ -138,7 +143,7 @@ export function AdminGroupsTab({
               ))}
             </select>
           )}
-          <Button size="sm" variant="outline" onClick={handleReset} disabled={busy}>
+          <Button size="sm" variant="outline" onClick={handleReset} disabled={busy || assignments.automatic(activeYear)}>
             <RotateCcw className="mr-2 h-4 w-4" />
             รีเซ็ต
           </Button>
@@ -315,7 +320,7 @@ function GroupCard({
               <Button variant="ghost" size="icon" onClick={onAddMember} disabled={busy} title="เพิ่มนักเรียน">
                 <UserPlus className="h-4 w-4" />
               </Button>
-              <Button variant="ghost" size="icon" onClick={onEdit} disabled={busy}>
+              <Button variant="ghost" size="icon" onClick={onEdit} disabled={busy} title="แก้ไขกลุ่ม" aria-label="แก้ไขกลุ่ม">
                 <Edit2 className="h-4 w-4" />
               </Button>
             </div>
@@ -340,7 +345,7 @@ function GroupCard({
         <div className="flex flex-wrap gap-1">
           {group.members.map((m) => (
             <span key={m.uid} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-              {m.nickname || m.fullName}
+              {m.fullName}
             </span>
           ))}
         </div>
@@ -368,6 +373,8 @@ function GroupEditModal({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     new Set(group?.memberUids ?? []),
   );
+  const [search, setSearch] = useState("");
+  const visibleStudents = students.filter(s => `${s.fullName} ${s.studentId} ${s.classroom}`.toLocaleLowerCase("th").includes(search.trim().toLocaleLowerCase("th")));
   const [busy, setBusy] = useState(false);
 
   const toggleMember = (uid: string) => {
@@ -425,13 +432,14 @@ function GroupEditModal({
           </div>
           <div className="space-y-1.5">
             <Label>สมาชิก ({selectedIds.size} คน)</Label>
+            <Input aria-label="ค้นหาสมาชิก" placeholder="ค้นหาชื่อ รหัสนักเรียน หรือห้อง" value={search} onChange={e => setSearch(e.target.value)} />
             <div className="max-h-60 space-y-1 overflow-y-auto rounded-lg border p-2">
-              {students.length === 0 ? (
+              {visibleStudents.length === 0 ? (
                 <p className="py-4 text-center text-sm text-muted-foreground">
-                  ไม่มีนักเรียนในชั้นปี
+                  ไม่พบรายชื่อ
                 </p>
               ) : (
-                students.map((s) => (
+                visibleStudents.map((s) => (
                   <label
                     key={s.uid}
                     className="flex cursor-pointer items-center gap-2 rounded p-2 hover:bg-muted"
@@ -443,7 +451,7 @@ function GroupEditModal({
                       className="h-4 w-4"
                     />
                     <span className="flex-1 text-sm">
-                      {s.fullName} ({s.nickname}) · {s.classroom}
+                      {s.fullName} · {s.classroom}
                     </span>
                   </label>
                 ))
@@ -543,7 +551,7 @@ function AddMemberModal({
                       className="h-4 w-4"
                     />
                     <span className="flex-1 text-sm">
-                      {s.fullName} ({s.nickname}) · {s.classroom}
+                      {s.fullName} · {s.classroom}
                     </span>
                   </label>
                 ))}

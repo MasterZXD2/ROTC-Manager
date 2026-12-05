@@ -1,5 +1,6 @@
 "use client";
 
+import { useDutyAssignments } from "@/lib/use-duty-assignments";
 import { useEffect, useMemo, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where, limit } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -58,7 +59,8 @@ export function AttendanceStats({ year, callerUid }: Props) {
   const [exemptions, setExemptions] = useState<AttendanceExemptionDoc[]>([]);
   const [users, setUsers] = useState<UserDoc[]>([]);
 
-  const todayKey = dayKeyOf(Date.now());
+  const assignments = useDutyAssignments(year);
+  const todayKey = assignments.dayKey;
 
   useEffect(() => {
     const base = collection(db(), "groups");
@@ -225,20 +227,20 @@ export function AttendanceStats({ year, callerUid }: Props) {
         .sort((a, b) => (a.order ?? a.number) - (b.order ?? b.number));
       rows.push({
         year: yr,
-        current: pending[0] ?? null,
-        next: pending[1] ?? null,
+        current: assignments.current(yr, [...list].sort((a,b)=>(a.order ?? a.number)-(b.order ?? b.number))),
+        next: assignments.next(yr, pending),
         repairMembers: repairMembersByYear.get(yr) ?? [],
       });
     }
     return rows.sort((a, b) => a.year - b.year);
-  }, [groups, repairMembersByYear]);
+  }, [groups, repairMembersByYear, assignments]);
 
   const onExempt = async (m: MemberRow, ctx: { year: number; dayKey: string }) => {
     try {
       await exemptAttendance(callerUid, {
         studentUid: m.uid, year: ctx.year, dayKey: ctx.dayKey, reason: "ยกเว้นโดยแอดมิน",
       });
-      toast.success(`ยกเว้นการขาดให้ ${m.nickname || m.fullName} แล้ว`);
+      toast.success(`ยกเว้นการขาดให้ ${m.fullName} แล้ว`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "ไม่สำเร็จ");
     }
@@ -247,7 +249,7 @@ export function AttendanceStats({ year, callerUid }: Props) {
   const onUnexempt = async (m: MemberRow, dayKey: string) => {
     try {
       await unexemptAttendance(callerUid, { studentUid: m.uid, dayKey });
-      toast.success(`ยกเลิกการยกเว้นของ ${m.nickname || m.fullName} แล้ว`);
+      toast.success(`ยกเลิกการยกเว้นของ ${m.fullName} แล้ว`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "ไม่สำเร็จ");
     }
@@ -265,7 +267,7 @@ export function AttendanceStats({ year, callerUid }: Props) {
 
   return (
     <div className="space-y-3">
-      {dutyByYear.map(({ current, next, year: yr, repairMembers }) => (
+      {dutyByYear.map(({ current, year: yr, repairMembers }) => (
         <div key={`duty-${yr}`} className="space-y-3">
           {current && (
             <CurrentDutyCard
@@ -285,9 +287,11 @@ export function AttendanceStats({ year, callerUid }: Props) {
               onUnexempt={(m) => onUnexempt(m, todayKey)}
             />
           )}
-          {next && <NextDutyCard group={next} showYear={year === null} />}
+
         </div>
       ))}
+
+      {dutyByYear.map(({ next, year: yr }) => next && <NextDutyCard key={`next-${yr}`} group={next} showYear={year === null} />)}
 
       {dutyLogs.length > 0 && (
         <div className="pt-1">
@@ -413,7 +417,7 @@ function NextDutyCard({ group, showYear }: { group: GroupDoc; showYear: boolean 
           <div className="flex flex-wrap gap-1">
             {group.members.map((m) => (
               <span key={m.uid} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                {m.nickname || m.fullName}
+                {m.fullName}
               </span>
             ))}
           </div>

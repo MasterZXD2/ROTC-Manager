@@ -48,12 +48,12 @@ export function buildBackupExcelSheets(backup: BackupFile): XlsxSheet[] {
       ["วันที่ส่งออก", dateTime.format(new Date(backup.createdAt)), null],
       ["การใช้งาน", "Excel สำหรับอ่านและทำรายงาน การกู้คืนระบบให้ใช้ไฟล์ JSON", null],
       ["รูปแบบข้อมูล", "วันเวลาเป็นเวลาไทย ข้อมูลซ้อนแสดงเป็น JSON; null คือค่าว่างที่บันทึกไว้", null],
-      ...COLLECTION_NAMES.map((name) => [BACKUP_COLLECTIONS[name], name, backup.collections[name].length]),
+      ...COLLECTION_NAMES.map((name) => [BACKUP_COLLECTIONS[name], name, (backup.collections[name] ?? []).length]),
     ],
     colWidths: [34, 80, 18],
   }];
   for (const name of COLLECTION_NAMES) {
-    const records = backup.collections[name];
+    const records = backup.collections[name] ?? [];
     const keys = new Set(records.flatMap((record) => Object.keys(record.data)));
     const fields = [...Object.keys(FIELD_LABELS).filter((key) => keys.has(key)),
       ...Array.from(keys).filter((key) => !Object.hasOwn(FIELD_LABELS, key)).sort()];

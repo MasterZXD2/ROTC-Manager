@@ -40,3 +40,8 @@ export function isProfileComplete(user: Pick<UserDoc, "fullName" | "studentId" |
     isValidStudentYear(user.year)
   );
 }
+
+export const USER_TITLES = ["นาย", "นางสาว", "นาง"] as const;
+export function formatUserName(user: { title?: string; fullName: string }, includeTitle = true): string {
+  return `${includeTitle ? user.title ?? "" : ""}${(user.fullName ?? "").trim()}`;
+}

@@ -8,11 +8,13 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test": "npm --prefix functions run build && node --test --test-concurrency=1 tests/*.test.cjs",
     "test:backup": "node --test tests/backup.test.cjs",
     "test:sw": "node --test tests/service-worker.test.cjs",
     "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes",
+    "deploy:functions": "firebase deploy --only functions",
     "deploy:hosting": "next build && firebase deploy --only hosting",
-    "deploy": "npm run deploy:rules && npm run deploy:hosting"
+    "deploy": "npm run deploy:rules && npm run deploy:functions && npm run deploy:hosting"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",

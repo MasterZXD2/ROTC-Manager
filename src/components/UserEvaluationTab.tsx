@@ -2,22 +2,22 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { Check, Download, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { db } from "@/lib/firebase";
-import { setCharacterEvaluation } from "@/lib/actions";
+import { useConductData } from "@/lib/use-conduct";
+import { conductPassed } from "@/lib/conduct";
 import type {
   ActivityCheckinDoc,
   ActivityDoc,
   ActivityExemptionDoc,
-  CharacterEvaluationDoc,
   TaskCompletionDoc,
   TaskDoc,
   UserDoc,
   YearConfigDoc,
 } from "@/lib/types";
 import { DEFAULT_PASSING_PERCENT } from "@/lib/types";
-import { isStudentStatus } from "@/lib/profile";
+import { formatUserName, isStudentStatus } from "@/lib/profile";
 import type { EditorColumn } from "@/lib/editor-bus";
 import { useReviewFlow } from "@/components/ReviewBeforePrompt";
 import { Button } from "@/components/ui/button";
@@ -42,9 +42,9 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
   const [activities, setActivities] = useState<ActivityDoc[]>([]);
   const [activityCheckins, setActivityCheckins] = useState<ActivityCheckinDoc[]>([]);
   const [activityExemptions, setActivityExemptions] = useState<ActivityExemptionDoc[]>([]);
-  const [evaluations, setEvaluations] = useState<CharacterEvaluationDoc[]>([]);
+  const conduct = useConductData(undefined, yearScope);
   const [yearConfigs, setYearConfigs] = useState<YearConfigDoc[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
+  const busy = null;
   const [sortMode, setSortMode] = useState<SortMode>("name");
   const [exporting, setExporting] = useState(false);
   const exportLock = useRef(false);
@@ -56,12 +56,12 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
     error: boolean;
   } | null>(null);
   const loadError = loadState?.key === loadKey && loadState.error;
-  const dataReady = loadState?.key === loadKey && loadState.ready && !loadError;
+  const dataReady = loadState?.key === loadKey && loadState.ready && !loadError && conduct.ready && !!conduct.period && !conduct.error;
 
   useEffect(() => {
     const pending = new Set([
       "tasks", "taskCompletions", "activities", "activityCheckins",
-      "activityExemptions", "characterEvaluations", "yearConfigs",
+      "activityExemptions", "yearConfigs",
       ...(loadKey.users ? [] : ["users"]),
     ]);
     const unsubscribers: Array<() => void> = [];
@@ -95,7 +95,6 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
     subscribe<ActivityDoc>("activities", setActivities);
     subscribe<ActivityCheckinDoc>("activityCheckins", setActivityCheckins);
     subscribe<ActivityExemptionDoc>("activityExemptions", setActivityExemptions);
-    subscribe<CharacterEvaluationDoc>("characterEvaluations", setEvaluations);
     subscribe<YearConfigDoc>("yearConfigs", setYearConfigs);
 
     return () => {
@@ -149,11 +148,6 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
       attendedActivitiesByStudent.get(exemption.studentUid)!.add(exemption.activityId);
     }
 
-    const evaluatedByStudent = new Map<string, boolean>();
-    for (const evaluation of evaluations) {
-      evaluatedByStudent.set(`${evaluation.year}_${evaluation.studentUid}`, evaluation.evaluated);
-    }
-
     const passingPercentByYear = new Map(
       yearConfigs.map((config) => [config.year, config.passingPercent]),
     );
@@ -171,7 +165,8 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
       ).length;
       const missedActivityCount = Math.max(0, yearActivities.length - activityCount);
       const activityPassed = missedActivityCount <= 4;
-      const evaluated = evaluatedByStudent.get(`${user.year}_${user.uid}`) === true;
+      const score = conduct.balances.find(b => b.studentUid === user.uid)?.score ?? 100;
+      const evaluated = conductPassed(score, conduct.period?.maxDeductionsByYear[String(user.year)] ?? 20);
 
       return {
         user,
@@ -185,6 +180,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
         missedActivityCount,
         activityPassed,
         evaluated,
+        score,
         passed: taskPassed && activityPassed && evaluated,
       };
     }).sort((a, b) => {
@@ -198,20 +194,8 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
     });
   }, [
     users, loadedUsers, tasks, completions, activities, activityCheckins,
-    activityExemptions, evaluations, yearConfigs, yearScope, sortMode,
+    activityExemptions, conduct.balances, conduct.period, yearConfigs, yearScope, sortMode,
   ]);
-
-  const toggleEvaluation = async (studentUid: string, year: number, evaluated: boolean) => {
-    setBusy(studentUid);
-    try {
-      await setCharacterEvaluation(callerUid, { studentUid, year, evaluated: !evaluated });
-      toast.success(evaluated ? "ยกเลิกวัดผลคุณลักษณะแล้ว" : "วัดผลคุณลักษณะแล้ว");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "ไม่สำเร็จ");
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const exportEvaluation = async () => {
     if (!dataReady || busy !== null || exportLock.current || review.Element) return;
@@ -240,13 +224,14 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
         { key: "activityCount", label: "กิจกรรมที่เข้าร่วม/ได้รับยกเว้น", width: 240, type: "number" },
         { key: "activityTotal", label: "กิจกรรมทั้งหมด", width: 150, type: "number" },
         { key: "missedActivityCount", label: "ขาดกิจกรรม (ครั้ง)", width: 160, type: "number" },
-        { key: "evaluated", label: "วัดผลคุณลักษณะ", width: 170 },
+        { key: "score", label: "คะแนนความประพฤติ", width: 170, type: "number" },
+        { key: "evaluated", label: "ผลคะแนนความประพฤติ", width: 170 },
         { key: "result", label: "ผลประเมิน", width: 110 },
       ];
       const exportRows: Record<string, string | number>[] = rows.map((row, index) => ({
         number: index + 1,
         studentId: row.user.studentId || "",
-        fullName: row.user.fullName || row.user.email || row.user.uid,
+        fullName: formatUserName(row.user) || row.user.email || row.user.uid,
         classroom: row.user.classroom || "-",
         year: row.user.year,
         doneCount: row.doneCount,
@@ -256,7 +241,8 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
         activityCount: row.activityCount,
         activityTotal: row.activityTotal,
         missedActivityCount: row.missedActivityCount,
-        evaluated: row.evaluated ? "วัดผลแล้ว" : "ยังไม่ได้วัดผล",
+        score: row.score,
+        evaluated: row.evaluated ? "ผ่าน" : "ไม่ผ่าน",
         result: row.passed ? "ผ่าน" : "ไม่ผ่าน",
       }));
       const doDownload = async () => {
@@ -297,6 +283,9 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
 
   return (
     <>
+      <label className="mb-3 block">รอบคะแนน <select className="rounded border bg-background p-2" value={conduct.periodId} onChange={e => conduct.selectPeriod(e.target.value)}><option value="">รอบปัจจุบัน</option>{conduct.periods.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+      {conduct.error && <p role="alert">โหลดคะแนนไม่สำเร็จ: {conduct.error}</p>}
+      {conduct.ready && !conduct.period && <p>ยังไม่เปิดรอบคะแนนความประพฤติ</p>}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select
           value={sortMode}
@@ -327,7 +316,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
             โหลดข้อมูลผลประเมินไม่สำเร็จ กรุณารีเฟรชหน้าแล้วลองอีกครั้ง
           </CardContent>
         </Card>
-      ) : !dataReady ? (
+      ) : conduct.ready && (!conduct.period || conduct.error) ? null : !dataReady ? (
         <Card>
           <CardContent className="flex items-center justify-center py-8 text-sm text-muted-foreground" role="status">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -352,14 +341,14 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
                   <th className="px-3 py-2">เปอร์เซ็นต์งาน</th>
                   <th className="px-3 py-2">เช็คอินกิจกรรมจากทั้งหมด</th>
                   <th className="px-3 py-2">ผล</th>
-                  <th className="px-3 py-2">วัดผลคุณลักษณะ</th>
+                  <th className="px-3 py-2">คะแนนความประพฤติ</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.user.uid} className="border-b last:border-0">
                     <td className="px-3 py-2">
-                      <div className="font-medium">{row.user.fullName || row.user.email}</div>
+                      <div className="font-medium">{formatUserName(row.user) || row.user.email}</div>
                       {row.user.nickname && (
                         <div className="text-xs text-muted-foreground">{row.user.nickname}</div>
                       )}
@@ -400,19 +389,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
                       </span>
                     </td>
                     <td className="px-3 py-2">
-                      <Button
-                        size="sm"
-                        variant={row.evaluated ? "default" : "outline"}
-                        disabled={busy === row.user.uid}
-                        onClick={() => toggleEvaluation(row.user.uid, row.user.year, row.evaluated)}
-                      >
-                        {busy === row.user.uid ? (
-                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                        ) : row.evaluated ? (
-                          <Check className="mr-1 h-3 w-3" />
-                        ) : null}
-                        วัดผลคุณลักษณะ
-                      </Button>
+                      <span>{row.score}/100 · {row.evaluated ? "ผ่าน" : "ไม่ผ่าน"}</span>
                     </td>
                   </tr>
                 ))}

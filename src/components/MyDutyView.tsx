@@ -1,5 +1,6 @@
 "use client";
 
+import { StudentConductCard } from "@/components/StudentConductCard";
 import { useEffect, useMemo, useState } from "react";
 import { collection, doc, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -59,6 +60,7 @@ export function MyDutyView({ uid, year }: { uid: string; year: number }) {
 
   return (
     <div className="mx-auto max-w-md">
+      <StudentConductCard uid={uid} year={year} />
       <Card className="mb-3">
         <CardHeader className="pb-2">
           <CardTitle className="text-sm text-muted-foreground">

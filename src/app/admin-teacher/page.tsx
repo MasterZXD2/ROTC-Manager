@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { CheckinDoc } from "@/lib/types";
-import { getUserStatus, isStudentStatus, isStudentOrLeaderStatus } from "@/lib/profile";
+import { formatUserName, getUserStatus, isStudentStatus, isStudentOrLeaderStatus } from "@/lib/profile";
 import type { UserStatus } from "@/lib/types";
 import { ExternalLink, KeyRound, LogOut, Trash2, Users, UserPlus, ListChecks, Pencil, Download, Calendar, Wrench } from "lucide-react";
 import Link from "next/link";
@@ -140,6 +140,7 @@ function AdminTeacherInner() {
 
   return (
     <main className="mx-auto max-w-3xl p-4">
+      <Link className="mb-3 inline-block rounded border px-3 py-2" href="/admin-teacher/conduct">คะแนนความประพฤติ</Link>
       <header className="mb-4 flex items-center justify-between">
         <div>
           <div className="text-xs text-muted-foreground">ครู (Admin Teacher) · ปี {userDoc?.year}</div>
@@ -581,7 +582,7 @@ function UsersInYear({
                 return (
                   <tr key={u.uid} className="border-b last:border-0">
                     <td className="px-3 py-2">
-                      <div className="font-medium">{u.fullName || u.email}</div>
+                      <div className="font-medium">{formatUserName(u) || u.email}</div>
                       {u.nickname && <div className="text-xs text-muted-foreground">({u.nickname})</div>}
                     </td>
                     <td className="px-3 py-2">{u.classroom || "—"}</td>
@@ -637,8 +638,8 @@ function UsersInYear({
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right">
-                      {canManage && isStudentOrLeader ? (
+                    <td className="sticky right-0 z-10 whitespace-nowrap bg-background px-3 py-2 text-right">
+                      {canManage ? (
                         <Button variant="ghost" size="icon" onClick={() => setEditing(u)} title="แก้ไข">
                           <Pencil className="h-4 w-4" />
                         </Button>
