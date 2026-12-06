@@ -76,7 +76,7 @@ service cloud.firestore {
         "activities", "activityCheckins", "tasks", "taskCompletions", "dutyLogs",
         "attendanceExemptions", "activityExemptions", "characterEvaluations",
         "swapRequests", "sessions", "emergencyCodes", "activityEmergencyCodes",
-        "inviteCodes", "activityLogs", "conductPeriods", "conductBalances", "conductEntries", "conductStudentEntries", "dutyDays", "trafficRotationStates", "notifications"
+        "inviteCodes", "activityLogs", "conductPeriods", "conductBalances", "conductEntries", "conductStudentEntries", "dutyDays", "trafficRotationStates", "notifications", "notificationReads"
       ];
       allow write: if isTopAdmin() && maintenanceOwner() && collectionName == "config" && documentId != "maintenance";
     }
@@ -231,6 +231,20 @@ service cloud.firestore {
         && request.resource.data.cursor is int && request.resource.data.cursor >= 0
         && request.resource.data.queue is list && request.resource.data.holidays is list
         && request.resource.data.nextDay is string && fresh(request.resource.data.updatedAt);
+    }
+    match /notificationReads/{id} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isTopAdmin()
+        || (conductManager(resource.data.year) && !exists(/databases/$(database)/documents/users/$(resource.data.uid))));
+      allow create, update: if isSignedIn() && canWriteNormally()
+        && request.resource.data.keys().hasOnly(['uid','notificationId','year','readAt','expiresAt'])
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.notificationId + '_' + request.auth.uid
+        && request.resource.data.year == get(/databases/$(database)/documents/notifications/$(request.resource.data.notificationId)).data.year
+        && request.resource.data.readAt == request.time
+        && request.auth.uid in get(/databases/$(database)/documents/notifications/$(request.resource.data.notificationId)).data.get('recipientUids', [])
+        && request.resource.data.expiresAt == get(/databases/$(database)/documents/notifications/$(request.resource.data.notificationId)).data.expiresAt;
+      allow delete: if canWriteNormally() && ((isTopAdmin() && resource.data.expiresAt <= request.time.toMillis())
+        || (conductManager(resource.data.year) && !exists(/databases/$(database)/documents/users/$(resource.data.uid))));
     }
     match /notifications/{id} {
       function recipient() { return isSignedIn() && (resource.data.uid == request.auth.uid || request.auth.uid in resource.data.get('recipientUids', [])); }

@@ -282,3 +282,11 @@ test('legacy v1 verifies its original checksum and cannot erase new data', async
   format.validateLegacyRestore(legacy,empty);
   for(const n of ['conductPeriods','conductBalances','conductEntries','conductStudentEntries']) assert.equal(format.TERM_COLLECTIONS.includes(n),false);
 });
+
+test('existing v2 backups without private notification receipts remain readable',async()=>{
+  const original=await create();delete original.collections.notificationReads;
+  const {checksum,...payload}=original;original.checksum=await format.backupChecksum(payload);
+  assert.deepEqual(await format.validateBackup(original,projectId),original);
+  const next=format.nextSemesterCollections({...fixture(),notificationReads:[{id:'receipt',data:{uid:'student'}}]},'term','operator',123);
+  assert.equal(next.notificationReads.length,0);
+});

@@ -2,7 +2,7 @@
 
 import { useDutyAssignments } from "@/lib/use-duty-assignments";
 import { useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot, orderBy, query, where, limit } from "firebase/firestore";
+import { and, or, collection, onSnapshot, orderBy, query, where, limit } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -77,8 +77,8 @@ export function AttendanceStats({ year, callerUid }: Props) {
   useEffect(() => {
     const base = collection(db(), "dutyLogs");
     const q = year === null
-      ? query(base)
-      : query(base, where("year", "==", year));
+      ? query(base, orderBy("checkedAt", "desc"), limit(MAX_HISTORY))
+      : query(base, where("year", "==", year), orderBy("checkedAt", "desc"), limit(MAX_HISTORY));
     return onSnapshot(q, (s) =>
       setDutyLogs(
         s.docs
@@ -89,23 +89,17 @@ export function AttendanceStats({ year, callerUid }: Props) {
     );
   }, [year]);
 
-  const earliestStart = useMemo(() => {
-    const keys = [todayKey, ...dutyLogs.map((l) => l.dayKey)].sort();
-    return startOfDayBangkok(keys[0]);
-  }, [dutyLogs, todayKey]);
+  const dayKeys = useMemo(
+    () => Array.from(new Set([todayKey, ...dutyLogs.map((l) => l.dayKey)])).sort(),
+    [dutyLogs, todayKey],
+  );
 
   useEffect(() => {
     const base = collection(db(), "checkins");
-    const q = year === null
-      ? query(base, where("timestamp", ">=", earliestStart), orderBy("timestamp", "desc"))
-      : query(base, where("year", "==", year), where("timestamp", ">=", earliestStart), orderBy("timestamp", "desc"));
+    const dates = or(...dayKeys.map(day => and(where("timestamp", ">=", startOfDayBangkok(day)), where("timestamp", "<", startOfDayBangkok(day) + 86400000))));
+    const q = query(base, and(dates, ...(year === null ? [] : [where("year", "==", year)])), orderBy("timestamp", "desc"));
     return onSnapshot(q, (s) => setCheckins(s.docs.map((d) => d.data() as CheckinDoc)));
-  }, [year, earliestStart]);
-
-  const dayKeys = useMemo(
-    () => Array.from(new Set([todayKey, ...dutyLogs.map((l) => l.dayKey)])),
-    [dutyLogs, todayKey],
-  );
+  }, [year, dayKeys.join(",")]);
 
   useEffect(() => {
     if (dayKeys.length === 0) { setExemptions([]); return; }

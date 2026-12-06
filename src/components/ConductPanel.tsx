@@ -20,7 +20,7 @@ export function ConductPanel() {
     const confirm = useConfirm();
     const [pickedYear, setYear] = useState(1), [uid, setUid] = useState(''), [users, setUsers] = useState<UserDoc[]>([]), [delta, setDelta] = useState('-1'), [reason, setReason] = useState(''), [showActor, setShowActor] = useState(true), [busy, setBusy] = useState(false), [search,setSearch]=useState(''), [threshold, setThreshold] = useState('20'), [error, setError] = useState('');
     const year = top ? pickedYear : userDoc?.year ?? 1;
-    const data = useConductData(uid || undefined, year, true);
+    const data = useConductData({studentUid:uid||undefined,year,includeBalances:!!uid});
     const pending = useRef<{
         payload: string;
         requestId: string;

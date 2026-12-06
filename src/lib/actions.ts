@@ -6,7 +6,7 @@ import {
 import { db } from "./firebase";
 import { runTransaction, setDoc, deleteDoc, writeBatch, updateDoc } from "./audited-firestore";
 import { createAccessCode, codeExpiresAt } from "./access-codes";
-import { markDutyDay } from "./duty-actions";
+import { markDutyDay, resetDutyChecks } from "./duty-actions";
 import { deleteStudentProjections } from './spark-maintenance';
 import {
   distanceMeters, hhmmToMinutes, nowMinutesBangkok, todayKeyBangkok, googleMapsLink,
@@ -856,9 +856,9 @@ export async function uncheckGroup(
 export async function resetAllGroupChecks(callerUid: string, year: number): Promise<void> {
   await ensureAdminLevel(callerUid);
   const q = query(collection(db(), "groups"), where("year", "==", year));
-  const snap = await getDocs(q);
   const day=(await getDoc(doc(db(),'trafficRotationStates',`year${year}`))).data();
-  if(day?.checks){for(const id of Object.keys(day.checks))await markDutyDay({year,dayKey:todayKeyBangkok(),groupId:id,status:null});return;}
+  if(day?.checks){await resetDutyChecks(year,day.checks);return;}
+  const snap = await getDocs(q);
   const batch = writeBatch(db());
   snap.docs.forEach((d) => {
     batch.update(d.ref, {

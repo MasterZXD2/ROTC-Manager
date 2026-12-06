@@ -10,6 +10,7 @@ import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { NotificationBell } from "@/components/NotificationBell";
 import { MaintenanceNotice } from "@/components/MaintenanceNotice";
 import { SparkMaintenance } from "@/components/SparkMaintenance";
+import { NotificationsProvider } from './use-notifications';
 
 export function Providers({ children }: { children: ReactNode }) {
   const [qc] = useState(
@@ -29,8 +30,10 @@ export function Providers({ children }: { children: ReactNode }) {
             <ToastProvider />
             <MaintenanceNotice />
             <SparkMaintenance />
-            <NotificationBell />
-            {children}
+            <NotificationsProvider>
+              <NotificationBell />
+              {children}
+            </NotificationsProvider>
           </ConfirmProvider>
         </AuthProvider>
       </ThemeProvider>

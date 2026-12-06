@@ -32,12 +32,13 @@ function UsersInner() {
   const { userDoc: me } = useAuth();
   const confirm = useConfirm();
   const [users, setUsers] = useState<UserDoc[]>([]);
+  const [usersReady, setUsersReady] = useState(false), [usersError, setUsersError] = useState("");
   const [search, setSearch] = useState("");
   const [yearFilter, setYearFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [profileFilter, setProfileFilter] = useState<"all" | "incomplete">("all");
   const [sortMode, setSortMode] = useState<"name" | "classroom">("name");
-  const [evaluationYearFilter, setEvaluationYearFilter] = useState<string>("");
+  const [evaluationYearFilter, setEvaluationYearFilter] = useState<string>("1");
   const [busy, setBusy] = useState<string | null>(null);
   const [invCode, setInvCode] = useState<{ value: string; expiresAt: number } | null>(null);
   const [busyInv, setBusyInv] = useState(false);
@@ -60,15 +61,17 @@ function UsersInner() {
 
   useEffect(() => {
     const q = query(collection(db(), "users"));
-    const unsub = onSnapshot(q, (snap) =>
+    const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
       setUsers(
         snap.docs
           .map((d) => d.data() as UserDoc)
           .sort((a, b) =>
             (a.fullName || a.email || a.uid).localeCompare(b.fullName || b.email || b.uid, "th"),
           ),
-      ),
-    );
+      );
+      setUsersReady(!snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
+      setUsersError("");
+    }, e => { setUsersReady(false); setUsersError(e.message); });
     return () => unsub();
   }, []);
 
@@ -454,10 +457,11 @@ function UsersInner() {
               ))}
             </select>
           </div>
-          <UserEvaluationTab
+          {usersError ? <p role="alert">โหลดรายชื่อไม่สำเร็จ: {usersError}</p> : !usersReady ? <p>กำลังโหลดรายชื่อ…</p> : <UserEvaluationTab
             callerUid={me?.uid ?? ""}
+            users={users}
             yearScope={evaluationYearFilter ? Number(evaluationYearFilter) : null}
-          />
+          />}
         </>
       )}
 

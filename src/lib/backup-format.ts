@@ -30,9 +30,10 @@ export const BACKUP_COLLECTIONS = {
   dutyDays: "เวรที่กำหนดรายวัน",
   trafficRotationStates: "สถานะหมุนเวรอัตโนมัติ",
   notifications: "กล่องจดหมาย",
+  notificationReads: "สถานะอ่านจดหมายรายบุคคล",
 } as const;
 
-export const NEW_COLLECTIONS = ["conductPeriods","conductBalances","conductEntries","conductStudentEntries","dutyDays","trafficRotationStates","notifications"] as const;
+export const NEW_COLLECTIONS = ["conductPeriods","conductBalances","conductEntries","conductStudentEntries","dutyDays","trafficRotationStates","notifications","notificationReads"] as const;
 export type BackupCollection = keyof typeof BACKUP_COLLECTIONS;
 export const COLLECTION_NAMES = Object.keys(BACKUP_COLLECTIONS) as BackupCollection[];
 export const KEPT_COLLECTIONS: BackupCollection[] = [
@@ -95,7 +96,7 @@ export async function validateBackup(value: unknown, projectId: string): Promise
   const backup = result.data;
   if (backup.projectId !== projectId) throw new Error("ไฟล์นี้เป็นของระบบอื่น ไม่สามารถกู้คืนได้");
   const names = Object.keys(backup.collections);
-  const required = backup.version === 1 ? COLLECTION_NAMES.filter(n => !(NEW_COLLECTIONS as readonly string[]).includes(n)) : COLLECTION_NAMES;
+  const required = backup.version === 1 ? COLLECTION_NAMES.filter(n => !(NEW_COLLECTIONS as readonly string[]).includes(n)) : COLLECTION_NAMES.filter(n=>n!=='notificationReads'||names.includes(n));
   if (names.length !== required.length || required.some((name) => !names.includes(name))) {
     throw new Error("ไฟล์สำรองมีชุดข้อมูลไม่ครบ ห้ามใช้กู้คืนหรือล้างข้อมูล");
   }

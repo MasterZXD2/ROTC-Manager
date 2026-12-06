@@ -1,5 +1,5 @@
 "use client";
-import { collection, doc, getDocs, query, where } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocs, query, where } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { runTransaction } from './audited-firestore';
 import { chooseDuty, nextDay } from '../../functions/src/duty-policy';
@@ -13,6 +13,8 @@ async function groupQueue(year:number) {
 }
 export async function advanceDutyYear(year:number, today=todayKeyBangkok()) {
   if(![1,2,3,4,5].includes(year)||!validDay(today))throw Error('ชั้นปีหรือวันไม่ถูกต้อง');
+  const saved = (await getDocFromServer(doc(db(), 'trafficRotationStates/year'+year))).data();
+  if (saved?.enabled && saved.checks && validDay(saved.nextDay) && saved.nextDay > today) return;
   const live=await groupQueue(year);
   for(let count=0;count<370;count++) {
     const progressed=await runTransaction(db(),async tx=>{
@@ -91,9 +93,19 @@ export async function configureDutyRotation(input:{year:number;enabled:boolean;f
   if(enabled)await advanceDutyYear(year);
 }
 export async function markDutyDay(input:{year:number;dayKey:string;groupId:string;status:'pass'|'fail'|null}) {
+  return applyDutyCheck(input);
+}
+export async function resetDutyChecks(year:number, checks:Record<string,unknown>) {
+  if(!auth().currentUser?.uid||![1,2,3,4,5].includes(year))throw Error('ชั้นปีหรือผู้ใช้ไม่ถูกต้อง');
+  const live = await groupQueue(year);
+  // Restore the first group first, so later clears do not announce intermediate turns.
+  const ids = [...Object.keys(checks)].sort((a,b)=>live.findIndex(g=>g.id===a)-live.findIndex(g=>g.id===b));
+  for (const groupId of ids) await applyDutyCheck({year,dayKey:todayKeyBangkok(),groupId,status:null},live);
+}
+async function applyDutyCheck(input:{year:number;dayKey:string;groupId:string;status:'pass'|'fail'|null},live?:GroupDoc[]) {
   const {year,dayKey,groupId,status}=input,uid=auth().currentUser?.uid;
   if(!uid||![1,2,3,4,5].includes(year)||dayKey!==todayKeyBangkok()||!['pass','fail',null].includes(status))throw Error('เวรหรือผลตรวจไม่ถูกต้อง');
-  const live=await groupQueue(year);
+  const queue=live??await groupQueue(year);
   await runTransaction(db(),async tx=>{
     const ref=doc(db(),'dutyDays/'+dayKey+'_'+year),stateRef=doc(db(),'trafficRotationStates/year'+year);
     const [actor,day,state,target]=await Promise.all([tx.get(doc(db(),'users/'+uid)),tx.get(ref),tx.get(stateRef),tx.get(doc(db(),'groups/'+groupId))]);
@@ -102,11 +114,11 @@ export async function markDutyDay(input:{year:number;dayKey:string;groupId:strin
     if(!state.exists()||!g||g.year!==year)throw Error('ไม่พบเวรหรือกลุ่ม');
     const now=Date.now(),name=a.fullName||a.email,checks={...(state.data()?.checks??d?.checks??{})};
     if(status)checks[groupId]=status;else delete checks[groupId];
-    const available=live.filter(g=>!checks[g.id]),group=available[0]??null,nextGroup=available[1]??null;
+    const available=queue.filter(g=>!checks[g.id]),group=available[0]??null,nextGroup=available[1]??null;
     const update={group,nextGroup,checks,manualAdvanced:!!d?.manualAdvanced||d?.group?.id!==group?.id,status:null,closedAt:null,checkedBy:null,checkedByName:null,checkedAt:null,source:'manual'};
     if(d)tx.update(ref,update);else tx.set(ref,{...update,id:dayKey+'_'+year,year,dayKey,dayStart:Date.parse(dayKey+'T00:00:00+07:00'),createdAt:now});
-    const cursor=group?live.findIndex(g=>g.id===group.id):0;
-    tx.update(stateRef,{checks,queue:live,cursor:update.manualAdvanced?cursor:(cursor+1)%Math.max(live.length,1),updatedAt:now});
+    const cursor=group?queue.findIndex(g=>g.id===group.id):0;
+    tx.update(stateRef,{checks,queue,cursor:update.manualAdvanced?cursor:(cursor+1)%Math.max(queue.length,1),updatedAt:now});
     const id=dayKey+'_'+groupId;
     if(status)tx.set(doc(db(),'dutyLogs/'+id),{id,groupId,groupNumber:g.number,year,dayKey,members:g.members??[],checkStatus:status,checkedBy:uid,checkedByName:name,checkedAt:now,source:'manual'});
     else tx.delete(doc(db(),'dutyLogs/'+id));

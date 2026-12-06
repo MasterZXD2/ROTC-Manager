@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/lib/auth-context";
 import { useNotifications, type Notification } from "@/lib/use-notifications";
@@ -17,7 +17,8 @@ function Inbox() {
     const open = async (n: Notification) => { setSelected(n.id); if (n.readAt)
         return; try {
         if(!userDoc)return;
-        await updateDoc(doc(db(), 'notifications', n.id), n.uid===userDoc.uid?{readAt:serverTimestamp()}:{['readBy.'+userDoc.uid]:serverTimestamp()});
+        if(n.uid===userDoc.uid)await updateDoc(doc(db(),'notifications',n.id),{readAt:serverTimestamp()});
+        else await setDoc(doc(db(),'notificationReads',n.id+'_'+userDoc.uid),{uid:userDoc.uid,notificationId:n.id,year:n.year,readAt:serverTimestamp(),expiresAt:n.expiresAt});
     }
     catch (e) {
         toast.error(e instanceof Error ? e.message : 'บันทึกสถานะอ่านไม่สำเร็จ');

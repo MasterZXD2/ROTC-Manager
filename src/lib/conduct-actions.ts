@@ -88,6 +88,8 @@ export async function setConductThreshold(input:{periodId:string; year:number; m
 }
 
 export async function ensureConductPeriod() {
+  const current = await getDocFromServer(doc(db(),'config/conduct'));
+  if (current.data()?.activePeriodId) return {periodId:current.data()!.activePeriodId};
   try { return await startConductPeriod({requestId:'initial-term',label:'เทอมปัจจุบัน',maxDeductionsByYear:{1:20,2:20,3:20,4:20,5:20}},true); }
   catch(error) {
     const cfg=await getDocFromServer(doc(db(),'config/conduct'));

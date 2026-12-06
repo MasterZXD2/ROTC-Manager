@@ -21,6 +21,20 @@ test('approved report: Spark client regressions',{skip:!process.env.ROTC_FIRESTO
  }
  const deny=p=>assert.rejects(p,/permission|สิทธิ์|PERMISSION_DENIED/i);
  try {
+ await t.test('shared duty read receipts stay private and leave the shared message untouched',async()=>{
+  const notificationId='quota-shared',expiresAt=Date.now()+86400000;
+  await admin.doc('notifications/'+notificationId).set({uid:'duty',year:1,type:'duty',recipientUids:['student','peer'],readBy:{},expiresAt,createdAt:Date.now()});
+  const before=await admin.doc('notifications/'+notificationId).get();
+  const receipt={uid:'student',notificationId,year:1,readAt:sdk.serverTimestamp(),expiresAt};
+  await sdk.setDoc(sdk.doc(clients.student.db(),'notificationReads/'+notificationId+'_student'),receipt);
+  assert.equal((await sdk.getDoc(sdk.doc(clients.student.db(),'notificationReads/'+notificationId+'_student'))).data().uid,'student');
+  await deny(sdk.getDoc(sdk.doc(clients.peer.db(),'notificationReads/'+notificationId+'_student')));
+  await deny(sdk.setDoc(sdk.doc(clients.foreign.db(),'notificationReads/'+notificationId+'_foreign'),{...receipt,uid:'foreign'}));
+  await deny(sdk.setDoc(sdk.doc(clients.student.db(),'notificationReads/'+notificationId+'_student'),{...receipt,uid:'peer'}));
+  await deny(sdk.setDoc(sdk.doc(clients.student.db(),'notificationReads/'+notificationId+'_student'),{...receipt,expiresAt:expiresAt+1}));
+  const after=await admin.doc('notifications/'+notificationId).get();assert.ok(before.updateTime.isEqual(after.updateTime));
+  assert.equal((await sdk.getDocs(sdk.query(sdk.collection(clients.student.db(),'notificationReads'),sdk.where('uid','==','student'),sdk.where('expiresAt','>',Date.now())))).size,1);
+ });
  await t.test('codes use server time, legacy teacher works, collision preserves existing code',async()=>{
   await admin.doc('activities/a').set({id:'a',name:'activity',year:1,isOpen:true});
   const original=Date.now;Date.now=()=>original()+60000;
@@ -88,6 +102,17 @@ test('approved report: Spark client regressions',{skip:!process.env.ROTC_FIRESTO
   await a.configureDutyRotation({...input,enabled:false});await admin.doc('dutyDays/'+today+'_1').delete();
   await a.markDutyDay({year:1,dayKey:today,groupId:'g1',status:'pass'});
   await a.configureDutyRotation(input);assert.equal((await admin.doc('dutyDays/'+today+'_1').get()).data().group.id,'g2');
+ });
+ await t.test('reset checked groups preserves checkins, clears logs and restores the first group',async()=>{
+  const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+  const duty=load('src/lib/duty-actions.ts',clients.leader);
+  await duty.markDutyDay({year:1,dayKey:today,groupId:'g2',status:'pass'});
+  await duty.markDutyDay({year:1,dayKey:today,groupId:'g3',status:'fail'});
+  await load('src/lib/actions.ts',clients.leader).resetAllGroupChecks('leader',1);
+  assert.deepEqual((await admin.doc('trafficRotationStates/year1').get()).data().checks,{});
+  assert.equal((await admin.doc('dutyDays/'+today+'_1').get()).data().group.id,'g1');
+  for(const id of ['g1','g2','g3'])assert.equal((await admin.doc('dutyLogs/'+today+'_'+id).get()).exists,false);
+  assert.equal((await admin.doc('checkins/existing').get()).exists,true);
  });
  await t.test('manual advance is not advanced twice at day rollover; checked future groups are skipped',async()=>{
   const duty=load('src/lib/duty-actions.ts',clients.teacher),groups=[1,2,3].map(n=>({id:'g'+n,number:n,year:1,memberUids:['student'],members:[]}));

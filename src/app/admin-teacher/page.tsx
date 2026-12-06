@@ -93,7 +93,7 @@ function AdminTeacherInner() {
   };
 
   useEffect(() => {
-    if (!userDoc) return;
+    if (!userDoc || tab !== "checkins") return;
     const since = rangeStart(range);
     const q = query(
       collection(db(), "checkins"),
@@ -106,7 +106,7 @@ function AdminTeacherInner() {
       setItems(snap.docs.map((d) => d.data() as CheckinDoc)),
     );
     return () => unsub();
-  }, [userDoc, range]);
+  }, [userDoc?.uid, userDoc?.year, range, tab]);
 
   const grouped = useMemo(() => {
     const m = new Map<string, CheckinDoc[]>();

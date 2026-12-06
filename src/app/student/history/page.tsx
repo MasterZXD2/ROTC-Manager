@@ -23,7 +23,7 @@ function HistoryInner() {
   const [activityExemptions, setActivityExemptions] = useState<ActivityExemptionDoc[]>([]);
 
   useEffect(() => {
-    if (!userDoc) return;
+    if (!userDoc || tab !== "history") return;
     const q = query(
       collection(db(), "checkins"),
       where("userId", "==", userDoc.uid),
@@ -34,10 +34,10 @@ function HistoryInner() {
       setItems(snap.docs.map((d) => d.data() as CheckinDoc)),
     );
     return () => unsub();
-  }, [userDoc]);
+  }, [userDoc?.uid, userDoc?.year, tab]);
 
   useEffect(() => {
-    if (!userDoc) return;
+    if (!userDoc || tab !== "activities") return;
     // ดึงกิจกรรมที่เปิดเผย (isVisible = true หรือ undefined)
     const q = query(
       collection(db(), "activities"),
@@ -47,10 +47,10 @@ function HistoryInner() {
       setActivities(snap.docs.map((d) => d.data() as ActivityDoc).filter((a) => a.isVisible !== false)),
     );
     return () => unsub();
-  }, [userDoc]);
+  }, [userDoc?.uid, userDoc?.year, tab]);
 
   useEffect(() => {
-    if (!userDoc) return;
+    if (!userDoc || tab !== "activities") return;
     const q = query(
       collection(db(), "activityCheckins"),
       where("userId", "==", userDoc.uid),
@@ -59,10 +59,10 @@ function HistoryInner() {
       setActivityCheckins(snap.docs.map((d) => d.data() as ActivityCheckinDoc)),
     );
     return () => unsub();
-  }, [userDoc]);
+  }, [userDoc?.uid, userDoc?.year, tab]);
 
   useEffect(() => {
-    if (!userDoc) return;
+    if (!userDoc || tab !== "activities") return;
     const q = query(
       collection(db(), "activityExemptions"),
       where("studentUid", "==", userDoc.uid),
@@ -71,7 +71,7 @@ function HistoryInner() {
       setActivityExemptions(snap.docs.map((d) => d.data() as ActivityExemptionDoc)),
     );
     return () => unsub();
-  }, [userDoc]);
+  }, [userDoc?.uid, userDoc?.year, tab]);
 
   return (
     <main className="mx-auto max-w-md p-4 pb-24">

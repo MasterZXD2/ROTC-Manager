@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { useMemo, useRef, useState } from "react";
+import { collection, getDocsFromServer, query, where } from "firebase/firestore";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/firebase";
 import { useConductData } from "@/lib/use-conduct";
 import { conductPassed } from "@/lib/conduct";
@@ -36,72 +37,31 @@ function compareText(a: string, b: string): number {
 }
 
 export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props) {
-  const [loadedUsers, setLoadedUsers] = useState<UserDoc[]>([]);
-  const [tasks, setTasks] = useState<TaskDoc[]>([]);
-  const [completions, setCompletions] = useState<TaskCompletionDoc[]>([]);
-  const [activities, setActivities] = useState<ActivityDoc[]>([]);
-  const [activityCheckins, setActivityCheckins] = useState<ActivityCheckinDoc[]>([]);
-  const [activityExemptions, setActivityExemptions] = useState<ActivityExemptionDoc[]>([]);
-  const conduct = useConductData(undefined, yearScope);
-  const [yearConfigs, setYearConfigs] = useState<YearConfigDoc[]>([]);
+  const conduct = useConductData({year:yearScope});
+  const snapshot = useQuery({
+    queryKey:['evaluation',callerUid,yearScope,conduct.periodId,!!users],
+    enabled:!!callerUid&&conduct.ready&&!!conduct.period,
+    staleTime:60000, gcTime:300000, retry:false, refetchOnWindowFocus:false, refetchOnReconnect:false,
+    queryFn:async()=>{
+      const read=async<T,>(name:string):Promise<T[]>=>{
+        const source=yearScope&&name!=='yearConfigs'?query(collection(db(),name),where('year','==',yearScope)):query(collection(db(),name));
+        return (await getDocsFromServer(source)).docs.map(d=>d.data() as T);
+      };
+      const [loadedUsers,tasks,completions,activities,activityCheckins,activityExemptions,yearConfigs]=await Promise.all([
+        users?Promise.resolve([] as UserDoc[]):read<UserDoc>('users'),read<TaskDoc>('tasks'),read<TaskCompletionDoc>('taskCompletions'),
+        read<ActivityDoc>('activities'),read<ActivityCheckinDoc>('activityCheckins'),read<ActivityExemptionDoc>('activityExemptions'),read<YearConfigDoc>('yearConfigs'),
+      ]);
+      return {loadedUsers,tasks,completions,activities,activityCheckins,activityExemptions,yearConfigs};
+    },
+  });
+  const {loadedUsers=[],tasks=[],completions=[],activities=[],activityCheckins=[],activityExemptions=[],yearConfigs=[]}=snapshot.data??{};
   const busy = null;
   const [sortMode, setSortMode] = useState<SortMode>("name");
   const [exporting, setExporting] = useState(false);
   const exportLock = useRef(false);
   const review = useReviewFlow();
-  const loadKey = useMemo(() => ({ users, yearScope }), [users, yearScope]);
-  const [loadState, setLoadState] = useState<{
-    key: typeof loadKey;
-    ready: boolean;
-    error: boolean;
-  } | null>(null);
-  const loadError = loadState?.key === loadKey && loadState.error;
-  const dataReady = loadState?.key === loadKey && loadState.ready && !loadError && conduct.ready && !!conduct.period && !conduct.error;
-
-  useEffect(() => {
-    const pending = new Set([
-      "tasks", "taskCompletions", "activities", "activityCheckins",
-      "activityExemptions", "yearConfigs",
-      ...(loadKey.users ? [] : ["users"]),
-    ]);
-    const unsubscribers: Array<() => void> = [];
-    let active = true;
-    let failed = false;
-    setLoadState({ key: loadKey, ready: false, error: false });
-
-    const subscribe = <Doc,>(name: string, setDocs: (docs: Doc[]) => void) => {
-      const source = loadKey.yearScope && name !== "yearConfigs"
-        ? query(collection(db(), name), where("year", "==", loadKey.yearScope))
-        : query(collection(db(), name));
-      unsubscribers.push(onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
-        if (!active) return;
-        setDocs(snapshot.docs.map((doc) => doc.data() as Doc));
-        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
-          pending.add(name);
-        } else {
-          pending.delete(name);
-        }
-        setLoadState({ key: loadKey, ready: pending.size === 0, error: failed });
-      }, () => {
-        if (!active) return;
-        failed = true;
-        setLoadState({ key: loadKey, ready: false, error: true });
-      }));
-    };
-
-    if (!loadKey.users) subscribe<UserDoc>("users", setLoadedUsers);
-    subscribe<TaskDoc>("tasks", setTasks);
-    subscribe<TaskCompletionDoc>("taskCompletions", setCompletions);
-    subscribe<ActivityDoc>("activities", setActivities);
-    subscribe<ActivityCheckinDoc>("activityCheckins", setActivityCheckins);
-    subscribe<ActivityExemptionDoc>("activityExemptions", setActivityExemptions);
-    subscribe<YearConfigDoc>("yearConfigs", setYearConfigs);
-
-    return () => {
-      active = false;
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
-    };
-  }, [loadKey]);
+  const loadError=snapshot.isError;
+  const dataReady=snapshot.isSuccess&&!snapshot.isFetching&&conduct.ready&&!!conduct.period&&!conduct.error;
 
   const rows = useMemo(() => {
     const sourceUsers = (users ?? loadedUsers)
@@ -290,6 +250,8 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
       {conduct.error && <p role="alert">โหลดคะแนนไม่สำเร็จ: {conduct.error}</p>}
       {conduct.ready && !conduct.period && <p>ยังไม่เปิดรอบคะแนนความประพฤติ</p>}
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button variant="outline" disabled={snapshot.isFetching||!conduct.period} onClick={()=>void snapshot.refetch()}>อัปเดตผลประเมิน</Button>
+        {!!snapshot.dataUpdatedAt&&<span className="text-xs text-muted-foreground">ข้อมูลงาน/กิจกรรม ณ {new Date(snapshot.dataUpdatedAt).toLocaleTimeString('th-TH')} · กดอัปเดตเพื่อดูรายการล่าสุด</span>}
         <select
           value={sortMode}
           onChange={(e) => setSortMode(e.target.value as SortMode)}
