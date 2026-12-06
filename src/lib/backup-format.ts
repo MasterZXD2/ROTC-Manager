@@ -36,11 +36,26 @@ export const NEW_COLLECTIONS = ["conductPeriods","conductBalances","conductEntri
 export type BackupCollection = keyof typeof BACKUP_COLLECTIONS;
 export const COLLECTION_NAMES = Object.keys(BACKUP_COLLECTIONS) as BackupCollection[];
 export const KEPT_COLLECTIONS: BackupCollection[] = [
-  "users", "pendingStudents", "groups", "config", "yearConfigs", "blockedUsers", ...NEW_COLLECTIONS,
+  "users", "pendingStudents", "groups", "config", "yearConfigs", "blockedUsers", "conductPeriods", "conductBalances", "conductEntries", "conductStudentEntries",
 ];
 export const TERM_COLLECTIONS = COLLECTION_NAMES.filter((name) => !KEPT_COLLECTIONS.includes(name));
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export interface BackupRecord { id: string; data: Record<string, JsonValue> }
+
+export function nextSemesterCollections(collections: BackupFile['collections'], id: string, uid: string, now: number): BackupFile['collections'] {
+  const next = structuredClone(collections);
+  for (const name of TERM_COLLECTIONS) next[name] = [];
+  next.groups = next.groups.map(r => ({...r, data: resetGroupData(r.data)}));
+  const active = next.config.find(r => r.id === 'conduct')?.data.activePeriodId;
+  const old = next.conductPeriods.find(r => r.id === active);
+  const limits = old?.data.maxDeductionsByYear ?? {1:20,2:20,3:20,4:20,5:20};
+  if (old) Object.assign(old.data, {status:'closed', closedAt:now});
+  next.conductPeriods.push({id, data:{id,label:'เทอมปัจจุบัน',status:'open',createdAt:now,createdBy:uid,maxDeductionsByYear:limits,initialThresholds:limits}});
+  next.config = [...next.config.filter(r => r.id !== 'conduct'), {id:'conduct',data:{activePeriodId:id}}];
+  next.dutyDays = []; next.trafficRotationStates = []; next.notifications = [];
+  next.yearConfigs = next.yearConfigs.map(r => ({...r,data:{...r.data,autoRotateEnabled:false}}));
+  return next;
+}
 
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.null(), z.boolean(), z.number().finite(), z.string(), z.array(jsonValue), z.record(jsonValue),

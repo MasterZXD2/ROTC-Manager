@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { db } from "./firebase";
-import { useAuth } from './auth-context';
 export interface Notification {
     id: string;
     uid: string;
@@ -17,8 +16,6 @@ export interface Notification {
     readBy?: Record<string, unknown>;
 }
 export function useNotifications(uid?: string) {
-    const {userDoc}=useAuth();
-    const year=userDoc&&userDoc.uid===uid?userDoc.year:undefined;
     const [now, setNow] = useState(Date.now()), [items, setItems] = useState<Notification[]>([]), [error, setError] = useState(''), [loaded, setLoaded] = useState('');
     useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
     useEffect(() => {
@@ -27,7 +24,7 @@ export function useNotifications(uid?: string) {
         setError('');
         if (!uid)
             return;
-        const sources=[where('uid','==',uid),where('uid','==','year'+year),where('recipientUids','array-contains',uid)];
+        const sources=[where('uid','==',uid),where('recipientUids','array-contains',uid)];
         const pages=new Map<number,Notification[]>();
         const unsub=sources.map((filter,index)=>onSnapshot(query(collection(db(),'notifications'),filter,where('createdAt','>=',Date.now()-30*86400000),orderBy('createdAt','desc')),s=>{
             pages.set(index,s.docs.map(d=>({id:d.id,...d.data()}) as Notification));
@@ -35,6 +32,6 @@ export function useNotifications(uid?: string) {
             if(pages.size===sources.length)setLoaded(uid);
         },e=>setError(e.message)));
         return()=>unsub.forEach(stop=>stop());
-    }, [uid,year]);
+    }, [uid]);
     return { items: items.filter(n => n.expiresAt > now), error, ready: !!uid && loaded === uid };
 }

@@ -63,6 +63,7 @@ function QuickCheckinPage() {
         <Link href="/top-admin/quick-checkin" className="rounded bg-primary px-3 py-1 text-primary-foreground">
           เช็คอินด่วน
         </Link>
+        <Link href="/top-admin/conduct" className="rounded border px-3 py-1">คะแนนความประพฤติ</Link>
       </nav>
 
       <StudentCheckinView userDoc={userDoc} />

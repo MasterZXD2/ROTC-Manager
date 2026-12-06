@@ -132,7 +132,6 @@ function ConfigInner() {
 
   return (
     <main className="mx-auto max-w-2xl p-4">
-      <Link className="mb-3 inline-block rounded border px-3 py-2" href="/top-admin/conduct">คะแนนความประพฤติ</Link>
       <header className="mb-4 flex items-center justify-between">
         <div>
           <div className="text-xs text-muted-foreground">Top Admin</div>
@@ -174,6 +173,7 @@ function ConfigInner() {
         <Link href="/top-admin/quick-checkin" className="rounded border px-3 py-1">
           เช็คอินด่วน
         </Link>
+        <Link href="/top-admin/conduct" className="rounded border px-3 py-1">คะแนนความประพฤติ</Link>
       </nav>
 
       <div className="space-y-4">

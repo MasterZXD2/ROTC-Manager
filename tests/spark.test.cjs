@@ -52,15 +52,11 @@ test('Spark client transactions enforce rules without Admin SDK',{skip:!process.
    await assert.rejects(b.adjustConduct({...input,requestId:crypto.randomUUID()}),/พัก|ผู้ดูแล|permission/i);
    await admin.doc('config/maintenance').set({active:false});
   });
-  await t.test('audited task writes and shared inbox are atomic and scoped',async()=>{
+  await t.test('audited task writes stay atomic without broadcast notices',async()=>{
    const writes=load('src/lib/audited-firestore.ts',teacher);
    await writes.setDoc(sdk.doc(teacher.db(),'tasks/task1'),{id:'task1',name:'งานทดสอบ',year:1,order:1,createdBy:'teacher',createdAt:Date.now()});
    assert.equal((await admin.collection('activityLogs').where('type','==','tasks').get()).size,1);
-   const q=sdk.query(sdk.collection(student.db(),'notifications'),sdk.where('uid','==','year1'),sdk.where('createdAt','>=',Date.now()-30*86400000),sdk.orderBy('createdAt','desc'));
-   const notices=await sdk.getDocs(q);assert.equal(notices.size,1);
-   await sdk.updateDoc(notices.docs[0].ref,{'readBy.student':sdk.serverTimestamp()});
-   await deny(sdk.updateDoc(notices.docs[0].ref,{'readBy.teacher':sdk.serverTimestamp()}));
-   await deny(sdk.getDoc(sdk.doc(other.db(),notices.docs[0].ref.path)));
+   assert.equal((await admin.collection('notifications').where('type','==','task').get()).size,0);
    await writes.deleteDoc(sdk.doc(teacher.db(),'tasks/task1'));
    assert.equal((await admin.collection('activityLogs').where('type','==','tasks').get()).size,2);
    const batch=writes.writeBatch(teacher.db());
@@ -86,7 +82,7 @@ test('Spark client transactions enforce rules without Admin SDK',{skip:!process.
    const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
    await admin.doc('dutyDays/'+today+'_1').set({id:today+'_1',year:1,dayKey:today,dayStart:Date.parse(today+'T00:00:00+07:00'),group:groups[0],nextGroup:groups[1],status:null,closedAt:null,source:'automatic',createdAt:Date.now()});
    await duty.markDutyDay({year:1,dayKey:today,groupId:'g1',status:'fail'});
-   assert.equal((await admin.doc('dutyDays/'+today+'_1').get()).data().status,'fail');
+   assert.equal((await admin.doc('dutyDays/'+today+'_1').get()).data().checks.g1,'fail');
    await duty.markDutyDay({year:1,dayKey:today,groupId:'g1',status:null});
    await duty.configureDutyRotation({year:1,enabled:false,fromDay:today,holidayDates:[]});
    assert.equal((await admin.doc('trafficRotationStates/year1').get()).data().enabled,false);

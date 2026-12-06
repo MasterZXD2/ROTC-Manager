@@ -24,4 +24,5 @@ export interface ConductEntry {
     createdAt: number;
     actorName?: string;
     showActor: boolean;
+    reversesEntryId?: string;
 }

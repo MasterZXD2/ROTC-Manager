@@ -19,6 +19,7 @@ import {
   deleteUserAndCheckins, requestEmergencyCode, createInviteCode, setUserTrafficRepair,
 } from "@/lib/actions";
 import { EditUserModal } from "@/components/EditUserModal";
+import { ConductPanel } from "@/components/ConductPanel";
 import { TasksPanel } from "@/components/TasksPanel";
 import { PassingPercentCard } from "@/components/PassingPercentCard";
 import { AttendanceStats } from "@/components/AttendanceStats";
@@ -35,7 +36,7 @@ import { useConfirm } from "@/components/ConfirmProvider";
 import type { UserDoc } from "@/lib/types";
 
 type Range = "today" | "week" | "month";
-type Tab = "checkins" | "users" | "groups" | "tasks" | "activities" | "quick-checkin";
+type Tab = "checkins" | "users" | "groups" | "tasks" | "activities" | "quick-checkin" | "conduct";
 type UsersSubTab = "manage" | "evaluation";
 
 function rangeStart(r: Range): number {
@@ -53,6 +54,7 @@ function rangeStart(r: Range): number {
 function AdminTeacherInner() {
   const { userDoc, signOut } = useAuth();
   const [tab, setTab] = useState<Tab>("checkins");
+  useEffect(()=>{if(new URLSearchParams(window.location.search).get('tab')==='conduct')setTab('conduct');},[]);
   const [range, setRange] = useState<Range>("today");
   const [items, setItems] = useState<CheckinDoc[]>([]);
   const [emCode, setEmCode] = useState<{ value: string; expiresAt: number } | null>(null);
@@ -140,7 +142,6 @@ function AdminTeacherInner() {
 
   return (
     <main className="mx-auto max-w-3xl p-4">
-      <Link className="mb-3 inline-block rounded border px-3 py-2" href="/admin-teacher/conduct">คะแนนความประพฤติ</Link>
       <header className="mb-4 flex items-center justify-between">
         <div>
           <div className="text-xs text-muted-foreground">ครู (Admin Teacher) · ปี {userDoc?.year}</div>
@@ -154,7 +155,7 @@ function AdminTeacherInner() {
         </div>
       </header>
 
-      <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-6">
+      <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-7">
         <Button variant={tab === "quick-checkin" ? "default" : "outline"} onClick={() => setTab("quick-checkin")}>
           เช็คอินด่วน
         </Button>
@@ -170,10 +171,13 @@ function AdminTeacherInner() {
         <Button variant={tab === "activities" ? "default" : "outline"} onClick={() => setTab("activities")}>
           <Calendar className="mr-1 h-4 w-4" />กิจกรรม
         </Button>
+        <Button variant={tab === "conduct" ? "default" : "outline"} onClick={() => setTab("conduct")}>คะแนนความประพฤติ</Button>
         <Button variant={tab === "tasks" ? "default" : "outline"} onClick={() => setTab("tasks")}>
           <ListChecks className="mr-1 h-4 w-4" />งาน
         </Button>
       </div>
+
+      {tab === "conduct" && <ConductPanel/>}
 
       {tab === "quick-checkin" && userDoc && <StudentCheckinView userDoc={userDoc} />}
 

@@ -162,9 +162,11 @@ test('semester reset preserves rosters/settings/flags and restores exact data wi
   m.set('config/global', { allowedRadiusMeters: 30, locations: [], timeSlots: [] });
   await m.service.resetSemester(uid, prepared, quiet);
   assert.equal(m.get('config/maintenance').active, false);
-  for (const name of format.KEPT_COLLECTIONS.filter((n) => n !== 'groups')) {
+  for (const name of format.KEPT_COLLECTIONS.filter((n) => !['groups','yearConfigs'].includes(n))) {
     for (const record of original.collections[name]) assert.deepEqual(m.get(`${name}/${record.id}`), record.data);
   }
+  assert.equal(m.get('yearConfigs/old').autoRotateEnabled,false);
+  assert.ok(m.get('config/conduct').activePeriodId.startsWith('term_'));
   assert.deepEqual(m.get('groups/group'), format.resetGroupData(original.collections.groups[0].data));
   assert.equal(m.get('users/student/dailyCheckins/2026-10-01'), undefined);
   assert.equal(m.get('users/deleted-user/dailyCheckins/2026-10-01'), undefined);

@@ -1,7 +1,7 @@
 "use client";
 import * as fs from 'firebase/firestore';
 import { auth } from './firebase';
-import { AUDITED_COLLECTIONS, eventChanges, activityNoticeChanged } from '../../functions/src/event-policy';
+import { AUDITED_COLLECTIONS, eventChanges } from '../../functions/src/event-policy';
 
 type Write = {method:'set'|'update'|'delete'; args:any[]};
 function applyData(before:fs.DocumentData|undefined, write:Write):fs.DocumentData|undefined {
@@ -39,10 +39,10 @@ export const runTransaction:typeof fs.runTransaction = async (database, action, 
     const year=source.year??profile.year??0;
     raw.set(fs.doc(database,'activityLogs/'+id),{id,type,userId:uid,userName:profile.fullName||profile.email,timestamp:now,year,details:{path,action:!before?'create':!after?'delete':'update',target:source.fullName??source.name??source.studentUid??path.split('/')[1],reason:source.reason??'',changes}});
     let title='',body='',noticeType='',target='/student/duty',recipient='year'+year,recipientUids:string[]=[];
-    if(type==='tasks') {noticeType='task';title=after?'งานของคุณมีการเปลี่ยนแปลง':'ยกเลิกงาน';body=source.name??'';}
-    if(type==='activities'&&(!after||activityNoticeChanged(before,after))) {noticeType='activity';title=after?.isVisible!==false&&after?'กิจกรรมมีการเปลี่ยนแปลง':'ยกเลิก/ซ่อนกิจกรรม';body=source.name??'';target='/student/checkin';}
+    if(type==='taskCompletions' && after && !!before?.done !== !!after.done) {noticeType='task';title=after?.done?'บันทึกงานของคุณแล้ว':'ยกเลิกผลการทำงานของคุณ';body=source.taskName??'';recipient=source.studentUid;}
+    if(type==='activityCheckins' && !before && after) {noticeType='activity';title=after?'บันทึกเช็คอินกิจกรรมแล้ว':'ยกเลิกเช็คอินกิจกรรม';body=source.activityName??'';recipient=source.userId;target='/student/checkin';}
     if(type==='users'&&before&&after&&before.isTrafficRepair!==after.isTrafficRepair){noticeType='repair';title=after.isTrafficRepair?'เปิดสถานะซ่อมจราจร':'ปิดสถานะซ่อมจราจร';body='สถานะซ่อมจราจรของคุณมีการเปลี่ยนแปลง';recipient=path.split('/')[1];target='/student/checkin';}
-    if(type==='dutyDays'&&!before&&after?.group&&after.dayKey===new Date(now+7*3600000).toISOString().slice(0,10)){noticeType='duty';title='ถึงเวรจราจรของคุณวันนี้';body='กลุ่ม '+after.group.number+' · '+after.dayKey;recipient='duty';recipientUids=after.group.memberUids??[];target='/student/checkin';}
+    if(type==='dutyDays'&&after?.group&&before?.group?.id!==after.group.id&&after.dayKey===new Date(now+7*3600000).toISOString().slice(0,10)){noticeType='duty';title='ถึงเวรจราจรของคุณวันนี้';body='กลุ่ม '+after.group.number+' · '+after.dayKey;recipient='duty';recipientUids=after.group.memberUids??[];target='/student/checkin';}
     if(noticeType)raw.set(fs.doc(database,'notifications/'+id),{uid:recipient,year,type:noticeType,title,body,target,sourcePath:path,recipientUids,createdAt:now,expiresAt:now+30*86400000,readAt:null,readBy:{}});
   }
   return result;

@@ -208,7 +208,7 @@ export function BackupRestore({ userDoc }: { userDoc: UserDoc }) {
             </div>
             <div className="space-y-3">
               <p className="font-medium">2. ตรวจรายการ{pending.kind === "reset" ? "ที่จะล้างและเก็บไว้" : "ที่จะกู้คืน"}</p>
-              {pending.kind === "reset" && <p className="rounded-lg bg-primary/5 p-3 text-sm">เก็บบัญชี รายชื่อนักเรียน กลุ่มและสมาชิกเวร การตั้งค่าระบบ เกณฑ์ผ่าน และบัญชีที่ถูกระงับไว้ โดยคืนสถานะกลุ่มเวรเป็น “ยังไม่ตรวจ”</p>}
+              {pending.kind === "reset" && <p className="rounded-lg bg-primary/5 p-3 text-sm">เก็บบัญชี รายชื่อนักเรียน กลุ่มและสมาชิกเวร การตั้งค่าระบบ เกณฑ์ผ่าน และบัญชีที่ถูกระงับไว้ โดยคืนสถานะกลุ่มเวรเป็น “ยังไม่ตรวจ” ปิดเวรอัตโนมัติ และเริ่มคะแนนใหม่ที่ 100 โดยเก็บหลักฐานคะแนนเทอมเดิม</p>}
               <BackupSummary backup={pending.target ?? pending.safety} reset={pending.kind === "reset"} />
               {pending.kind === "restore" && <p className="text-sm text-destructive">ข้อมูลที่ไม่อยู่ในไฟล์จะถูกลบ บัญชี Firebase สำหรับเข้าสู่ระบบไม่ได้ถูกสร้างหรือลบโดยการกู้คืนนี้</p>}
             </div>
@@ -245,7 +245,7 @@ export function BackupRestore({ userDoc }: { userDoc: UserDoc }) {
       <Card>
         <CardHeader><CardTitle className="flex items-center gap-2"><RotateCcw className="h-5 w-5" />เริ่มเทอมใหม่</CardTitle></CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">เก็บบัญชีและรายชื่อนักเรียนไว้ ล้างประวัติจราจร กิจกรรม งานและผลทำงาน ผลประเมิน ข้อยกเว้น คำขอสลับเวร และรหัสเดิม ระบบจะแสดงรายการทั้งหมดและให้ตรวจไฟล์สำรองก่อนล้าง</p>
+          <p className="text-sm text-muted-foreground">เก็บบัญชีและรายชื่อนักเรียนไว้ ล้างประวัติจราจร กิจกรรม งานและผลทำงาน ผลประเมิน ข้อยกเว้น คำขอสลับเวร และรหัสเดิม เริ่มคะแนนใหม่ที่ 100 เก็บหลักฐานคะแนนเดิมและเกณฑ์ผ่าน ปิดเวรอัตโนมัติเพื่อตั้งวันเริ่มเทอมใหม่ ระบบจะแสดงรายการทั้งหมดและให้ตรวจไฟล์สำรองก่อนล้าง</p>
           <Button variant="outline" disabled={disabled} onClick={() => begin("reset")}>เตรียมเริ่มเทอมใหม่</Button>
         </CardContent>
       </Card>

@@ -6,10 +6,9 @@ import type { ConductBalance, ConductEntry, ConductPeriod } from "./conduct";
 export function useConductData(studentUid?: string, year?: number | null, privateEntries = false) {
     const [periods, setPeriods] = useState<ConductPeriod[]>([]);
     const [activeId, setActiveId] = useState<string | null>(null);
-    const [selectedId, selectPeriod] = useState("");
     const [periodsReady, setPeriodsReady] = useState(false);
     const [configError, setConfigError] = useState("");
-    const periodId = selectedId || activeId || "";
+    const periodId = activeId || "";
     const key = periodId + ':' + (studentUid ?? '') + ':' + (year ?? '') + ':' + privateEntries;
     const [result, setResult] = useState<{
         key: string;
@@ -39,5 +38,5 @@ export function useConductData(studentUid?: string, year?: number | null, privat
         return () => { a(); b(); };
     }, [periodId, studentUid, year, privateEntries, key]);
     const matching = result?.key === key;
-    return { periods, periodId, selectPeriod, period: periods.find(p => p.id === periodId), balances: matching ? result.balances : [], entries: matching ? result.entries : [], ready: periodsReady && activeId !== null && (!periodId || !!matching && !!result.ready), error: configError || (matching ? result.error : '') };
+    return { periods, periodId, period: periods.find(p => p.id === periodId), balances: matching ? result.balances : [], entries: matching ? result.entries : [], ready: periodsReady && activeId !== null && (!periodId || !!matching && !!result.ready), error: configError || (matching ? result.error : '') };
 }

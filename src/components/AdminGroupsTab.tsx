@@ -73,7 +73,7 @@ export function AdminGroupsTab({
   const handleCheck = async (group: GroupDoc, status: "pass" | "fail") => {
     try {
       // ถ้ากดซ้ำ status เดิม = เอาติ๊กออก
-      if ((assignments.automatic(group.year) ? assignments.days[group.year]?.status : group.checkStatus) === status) {
+      if ((assignments.checks(group.year) ? assignments.checks(group.year)?.[group.id] : group.checkStatus) === status) {
         await uncheckGroup(userDoc.uid, group.id);
       } else {
         await checkGroup(userDoc.uid, group.id, status);
@@ -127,7 +127,7 @@ export function AdminGroupsTab({
 
   return (
     <div className="space-y-3">
-      {isTeacher && <DutyRotationSettings year={activeYear}/>}
+      <DutyRotationSettings year={activeYear}/>
       {assignments.error && <p role="alert">โหลดเวรไม่สำเร็จ: {assignments.error}</p>}
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">กลุ่มจราจร</h2>
@@ -143,7 +143,7 @@ export function AdminGroupsTab({
               ))}
             </select>
           )}
-          <Button size="sm" variant="outline" onClick={handleReset} disabled={busy || assignments.automatic(activeYear)}>
+          <Button size="sm" variant="outline" onClick={handleReset} disabled={busy}>
             <RotateCcw className="mr-2 h-4 w-4" />
             รีเซ็ต
           </Button>
@@ -192,7 +192,7 @@ export function AdminGroupsTab({
               className={dragIndex === i ? "opacity-50" : ""}
             >
               <GroupCard
-                group={assignments.automatic(g.year) ? {...g,checkStatus:assignments.days[g.year]?.group?.id===g.id ? assignments.days[g.year]?.status as 'pass'|'fail'|null : null,checkedByName:assignments.days[g.year]?.group?.id===g.id ? assignments.days[g.year]?.checkedByName : undefined} : g}
+                group={assignments.checks(g.year) ? {...g,checkStatus:assignments.checks(g.year)?.[g.id]??null} : g}
                 isTeacher={isTeacher}
                 canDrag={canDrag}
                 onEdit={() => setEditModal(g)}

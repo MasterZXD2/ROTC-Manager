@@ -10,9 +10,10 @@ function uid() {
   if (!value) throw Error('กรุณาเข้าสู่ระบบ');
   return value;
 }
-export async function adjustConduct(input: {requestId: string; periodId: string; studentUid: string; delta: number; reason: string; showActor: boolean}, attempt = 0): Promise<{entryId:string;score:number}> {
+export async function adjustConduct(input: {requestId: string; periodId: string; studentUid: string; delta: number; reason: string; showActor: boolean; reversesEntryId?: string}, attempt = 0): Promise<{entryId:string;score:number}> {
   const actorUid = uid(), {requestId, ...payload} = {...input, reason: input.reason.trim()};
   if (![requestId, input.periodId, input.studentUid].every(validId) || !payload.reason || payload.reason.length > 1000 || typeof input.showActor !== 'boolean') throw Error('ข้อมูลการปรับคะแนนไม่ถูกต้อง');
+  if (input.reversesEntryId && requestId !== 'undo_'+input.reversesEntryId || !input.reversesEntryId && requestId.startsWith('undo_')) throw Error('รหัสยกเลิกไม่ถูกต้อง');
   let observedVersion: string | null = null;
   return runTransaction(db(), async tx => {
     const refs = ['users/'+actorUid, 'users/'+input.studentUid, 'config/conduct', 'conductPeriods/'+input.periodId, 'conductBalances/'+input.periodId+'_'+input.studentUid, 'conductEntries/'+requestId, 'config/maintenance'].map(p => doc(db(), p));
@@ -26,6 +27,10 @@ export async function adjustConduct(input: {requestId: string; periodId: string;
       return {entryId:requestId, score:old.after};
     }
     if (cfg.data()?.activePeriodId !== input.periodId || period.data()?.status !== 'open') throw Error('รอบคะแนนเปลี่ยนแล้ว กรุณารีเฟรช');
+    if (input.reversesEntryId) {
+      const original=(await tx.get(doc(db(),'conductEntries/'+input.reversesEntryId))).data();
+      if (!original || original.reversesEntryId || original.periodId!==input.periodId || original.studentUid!==input.studentUid || payload.delta!==-original.delta || payload.showActor!==original.showActor) throw Error('รายการยกเลิกไม่ถูกต้อง');
+    }
     observedVersion = balance.data()?.lastEntryId ?? '';
     const before = balance.data()?.score ?? 100, score = nextConductScore(before, input.delta);
     const now = Date.now(), actorName = actor.fullName || actor.email;
@@ -45,13 +50,14 @@ export async function adjustConduct(input: {requestId: string; periodId: string;
     throw error;
   });
 }
-export async function startConductPeriod(input:{requestId:string; label:string; maxDeductionsByYear:Record<string,number>}) {
+export async function startConductPeriod(input:{requestId:string; label:string; maxDeductionsByYear:Record<string,number>}, onlyIfMissing=false) {
   const actorUid = uid();
   if (!validId(input.requestId) || !input.label.trim() || input.label.trim().length > 100 || ![1,2,3,4,5].every(y => validThreshold(input.maxDeductionsByYear[y]))) throw Error('ชื่อรอบหรือเกณฑ์ไม่ถูกต้อง');
   return runTransaction(db(), async tx => {
     const cfgRef=doc(db(),'config/conduct'), ref=doc(db(),'conductPeriods/'+input.requestId);
     const [actor,cfg,old,maintenance]=await Promise.all([tx.get(doc(db(),'users/'+actorUid)),tx.get(cfgRef),tx.get(ref),tx.get(doc(db(),'config/maintenance'))]);
-    if (actor.data()?.role!=='top_admin') throw Error('ไม่มีสิทธิ์เปิดรอบคะแนน');
+    if (onlyIfMissing && cfg.data()?.activePeriodId) return {periodId:cfg.data()!.activePeriodId};
+    if (actor.data()?.role!=='top_admin' && !(onlyIfMissing && ['admin','admin_teacher'].includes(actor.data()?.role))) throw Error('ไม่มีสิทธิ์เปิดรอบคะแนน');
     if (maintenance.data()?.active) throw Error('ระบบพักการบันทึก');
     const limits=Object.fromEntries([1,2,3,4,5].map(y=>[String(y),input.maxDeductionsByYear[y]]));
     if (old.exists()) {
@@ -62,7 +68,7 @@ export async function startConductPeriod(input:{requestId:string; label:string; 
     if (cfg.data()?.activePeriodId) tx.update(doc(db(),'conductPeriods/'+cfg.data()!.activePeriodId),{status:'closed',closedAt:now});
     tx.set(ref,{id:input.requestId,label:input.label.trim(),status:'open',maxDeductionsByYear:limits,initialThresholds:limits,createdBy:actorUid,createdByName:actor.data()!.fullName||actor.data()!.email,createdAt:now});
     tx.set(cfgRef,{activePeriodId:input.requestId});
-    tx.set(doc(db(),'activityLogs/period_'+input.requestId),{id:'period_'+input.requestId,type:'conductPeriods',userId:actorUid,userName:actor.data()!.fullName||actor.data()!.email,timestamp:now,year:0,details:{path:ref.path,action:'create',target:input.label.trim(),reason:'',changes:{status:{before:null,after:'open'}}}});
+    tx.set(doc(db(),'activityLogs/period_'+input.requestId),{id:'period_'+input.requestId,type:'conductPeriods',userId:actorUid,userName:actor.data()!.fullName||actor.data()!.email,timestamp:now,year:actor.data()!.year,details:{path:ref.path,action:'create',target:input.label.trim(),reason:'',changes:{status:{before:null,after:'open'}}}});
     return {periodId:input.requestId};
   });
 }
@@ -79,4 +85,19 @@ export async function setConductThreshold(input:{periodId:string; year:number; m
     const id=crypto.randomUUID();
     tx.set(doc(db(),'activityLogs/'+id),{id,type:'conductPeriods',userId:actorUid,userName:actor.data()!.fullName||actor.data()!.email,timestamp:Date.now(),year:input.year,details:{path:ref.path,action:'update',target:period.data()!.label,reason:'',changes:{maxDeduction:{before:period.data()!.maxDeductionsByYear[input.year],after:input.maxDeduction}}}});
   });
+}
+
+export async function ensureConductPeriod() {
+  try { return await startConductPeriod({requestId:'initial-term',label:'เทอมปัจจุบัน',maxDeductionsByYear:{1:20,2:20,3:20,4:20,5:20}},true); }
+  catch(error) {
+    const cfg=await getDocFromServer(doc(db(),'config/conduct'));
+    if(cfg.data()?.activePeriodId)return {periodId:cfg.data()!.activePeriodId};
+    throw error;
+  }
+}
+export async function reverseConduct(entryId:string) {
+  if(!validId(entryId)||entryId.startsWith('undo_'))throw Error('รายการไม่ถูกต้อง');
+  const original=(await getDocFromServer(doc(db(),'conductEntries/'+entryId))).data();
+  if(!original)throw Error('ไม่พบรายการ');
+  return adjustConduct({requestId:'undo_'+entryId,periodId:original.periodId,studentUid:original.studentUid,delta:-original.delta,reason:'ยกเลิกรายการ: '+original.reason.slice(0,950),showActor:original.showActor,reversesEntryId:entryId});
 }

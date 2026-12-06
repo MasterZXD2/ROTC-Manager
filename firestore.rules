@@ -119,6 +119,9 @@ service cloud.firestore {
         && (getAfter(/databases/$(database)/documents/config/maintenance).data.active == false
           || getAfter(/databases/$(database)/documents/config/maintenance).data.operationId != id);
     }
+    function dutyManager(year) { return isTopAdmin() || (isAnyAdmin() && myYear() == year); }
+    function codeActive(data) { return 'issuedAt' in data ? request.time < data.issuedAt + duration.value(data.ttlMs, 'ms') : request.time.toMillis() <= data.expiresAt; }
+    function newCode(ttl) { return request.resource.data.issuedAt == request.time && request.resource.data.ttlMs == ttl; }
     function conductManager(year) { return isTopAdmin() || (isAdminLevel() && myYear() == year); }
     function fresh(time) { return time is int && time >= request.time.toMillis() - 300000 && time <= request.time.toMillis() + 300000; }
     function validLimits(limits) {
@@ -130,13 +133,13 @@ service cloud.firestore {
         && limits['5'] is int && limits['5'] >= 0 && limits['5'] <= 100;
     }
     match /config/conduct {
-      allow create, update: if canWriteNormally() && isTopAdmin()
+      allow create, update: if canWriteNormally() && (isTopAdmin() || (isAdminLevel() && !exists(/databases/$(database)/documents/config/conduct)))
         && request.resource.data.keys().hasOnly(['activePeriodId'])
         && getAfter(/databases/$(database)/documents/conductPeriods/$(request.resource.data.activePeriodId)).data.status == 'open';
     }
     match /conductPeriods/{id} {
       allow read: if isSignedIn();
-      allow create: if canWriteNormally() && isTopAdmin() && request.resource.data.id == id
+      allow create: if canWriteNormally() && (isTopAdmin() || (isAdminLevel() && !exists(/databases/$(database)/documents/config/conduct) && id == 'initial-term')) && request.resource.data.id == id
         && request.resource.data.status == 'open' && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.label is string && request.resource.data.label.size() > 0 && request.resource.data.label.size() <= 100
         && fresh(request.resource.data.createdAt) && validLimits(request.resource.data.maxDeductionsByYear)
@@ -151,9 +154,18 @@ service cloud.firestore {
             && validLimits(request.resource.data.maxDeductionsByYear)));
     }
     function publicConductMatches(p, e) {
-      return p.keys().hasOnly(['id','periodId','studentUid','delta','reason','showActor','year','before','after','createdAt','actorName'])
+      return p.keys().hasOnly(['id','periodId','studentUid','delta','reason','showActor','year','before','after','createdAt','actorName','reversesEntryId'])
         && p.diff(e).affectedKeys().hasOnly(['actorUid','actorName','request'])
         && (e.showActor ? p.actorName == e.actorName : !('actorName' in p));
+    }
+    function validReversal(e,id) {
+      return !('reversesEntryId' in e) ? !id.matches('undo_.*') :
+        id == 'undo_' + e.reversesEntryId
+        && !('reversesEntryId' in get(/databases/$(database)/documents/conductEntries/$(e.reversesEntryId)).data)
+        && get(/databases/$(database)/documents/conductEntries/$(e.reversesEntryId)).data.studentUid == e.studentUid
+        && get(/databases/$(database)/documents/conductEntries/$(e.reversesEntryId)).data.periodId == e.periodId
+        && get(/databases/$(database)/documents/conductEntries/$(e.reversesEntryId)).data.delta == -e.delta
+        && get(/databases/$(database)/documents/conductEntries/$(e.reversesEntryId)).data.showActor == e.showActor;
     }
     function validConductEntry(e, id) {
       let student = userDoc(e.studentUid);
@@ -161,11 +173,12 @@ service cloud.firestore {
       let balance = getAfter(balancePath).data;
       return canWriteNormally() && conductManager(student.year) && e.year == student.year
         && student.get('status', student.role in ['student','admin_student'] ? 'student' : 'teacher') in ['student','leader']
-        && e.keys().hasOnly(['id','periodId','studentUid','delta','reason','showActor','year','before','after','createdAt','actorUid','actorName','request'])
+        && e.keys().hasOnly(['id','periodId','studentUid','delta','reason','showActor','year','before','after','createdAt','actorUid','actorName','request','reversesEntryId'])
         && e.id == id && e.actorUid == request.auth.uid && e.actorName == userDoc(request.auth.uid).fullName
         && fresh(e.createdAt) && e.delta is int && e.delta != 0 && e.before is int && e.after is int
         && e.reason is string && e.reason.size() > 0 && e.reason.size() <= 1000 && e.showActor is bool
-        && e.request == {'periodId':e.periodId,'studentUid':e.studentUid,'delta':e.delta,'reason':e.reason,'showActor':e.showActor}
+        && e.request.diff(e).affectedKeys().hasOnly(['id','year','before','after','createdAt','actorUid','actorName','request'])
+        && validReversal(e,id)
         && e.before == (exists(balancePath) ? get(balancePath).data.score : 100)
         && e.after == e.before + e.delta && e.after >= 0 && e.after <= 100
         && get(/databases/$(database)/documents/config/conduct).data.activePeriodId == e.periodId
@@ -201,32 +214,28 @@ service cloud.firestore {
     }
     match /dutyDays/{id} {
       allow read: if isSignedIn();
-      allow create: if canWriteNormally() && conductManager(request.resource.data.year)
+      allow create: if canWriteNormally() && dutyManager(request.resource.data.year)
         && request.resource.data.id == id && id == request.resource.data.dayKey + '_' + string(request.resource.data.year)
-        && request.resource.data.source == 'automatic' && fresh(request.resource.data.createdAt)
+        && request.resource.data.source in ['automatic','manual'] && fresh(request.resource.data.createdAt)
         && request.resource.data.dayStart <= request.time.toMillis()
-        && autoDuty(request.resource.data.year);
-      allow update: if canWriteNormally() && request.resource.data.year == resource.data.year
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','closedAt','checkedBy','checkedByName','checkedAt','source'])
-        && request.resource.data.status in ['pass','fail',null]
-        && (conductManager(resource.data.year)
-          || (isAdminStudent() && myYear() == resource.data.year && resource.data.closedAt == null
-            && request.resource.data.get('closedAt',null) == null
-            && request.time.toMillis() >= resource.data.dayStart && request.time.toMillis() < resource.data.dayStart + 86400000
-            && (request.resource.data.status == null || request.resource.data.checkedBy == request.auth.uid)));
+        && (autoDuty(request.resource.data.year) || request.resource.data.source == 'manual');
+      allow update: if canWriteNormally() && dutyManager(resource.data.year)
+        && request.resource.data.year == resource.data.year
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['group','nextGroup','checks','manualAdvanced','status','closedAt','checkedBy','checkedByName','checkedAt','source'])
+        && request.resource.data.status in ['pass','fail',null];
     }
     match /trafficRotationStates/{id} {
-      allow read: if isTopAdmin() || (isAdminLevel() && id == 'year' + string(myYear()));
-      allow create, update: if canWriteNormally() && conductManager(request.resource.data.year)
+      allow read: if isSignedIn();
+      allow create, update: if canWriteNormally() && dutyManager(request.resource.data.year)
         && id == 'year' + string(request.resource.data.year) && request.resource.data.enabled is bool
         && request.resource.data.cursor is int && request.resource.data.cursor >= 0
         && request.resource.data.queue is list && request.resource.data.holidays is list
         && request.resource.data.nextDay is string && fresh(request.resource.data.updatedAt);
     }
     match /notifications/{id} {
-      function recipient() { return isSignedIn() && (resource.data.uid == request.auth.uid || resource.data.uid == 'year' + string(myYear()) || request.auth.uid in resource.data.get('recipientUids', [])); }
+      function recipient() { return isSignedIn() && (resource.data.uid == request.auth.uid || request.auth.uid in resource.data.get('recipientUids', [])); }
       allow read: if isTopAdmin() || recipient() || conductManager(resource.data.year);
-      allow create: if canWriteNormally() && conductManager(request.resource.data.year)
+      allow create: if canWriteNormally() && (dutyManager(request.resource.data.year) || (request.resource.data.type == 'activity' && request.resource.data.uid == request.auth.uid && getAfter(/databases/$(database)/documents/activityCheckins/$(request.resource.data.sourcePath.split('/')[1])).data.userId == request.auth.uid))
         && fresh(request.resource.data.createdAt) && request.resource.data.expiresAt == request.resource.data.createdAt + 30 * 86400000
         && request.resource.data.readAt == null && request.resource.data.get('readBy', {}) == {}
         && request.resource.data.title is string && request.resource.data.title.size() <= 200
@@ -238,7 +247,11 @@ service cloud.firestore {
           && request.resource.data.target == '/student/duty')
         || (request.resource.data.type in ['task','activity','repair','duty']
           && request.resource.data.keys().hasOnly(['uid','year','type','title','body','target','createdAt','expiresAt','readAt','readBy','sourcePath','recipientUids'])
-          && request.resource.data.target in ['/student/duty','/student/checkin','/student/shifts']));
+          && request.resource.data.target in ['/student/duty','/student/checkin','/student/shifts']
+          && (request.resource.data.type == 'duty' ? request.resource.data.recipientUids == getAfter(/databases/$(database)/documents/dutyDays/$(request.resource.data.sourcePath.split('/')[1])).data.group.memberUids : request.resource.data.get('recipientUids',[]) == [])
+          && ((request.resource.data.type == 'task' && getAfter(/databases/$(database)/documents/taskCompletions/$(request.resource.data.sourcePath.split('/')[1])).data.studentUid == request.resource.data.uid)
+            || (request.resource.data.type == 'activity' && getAfter(/databases/$(database)/documents/activityCheckins/$(request.resource.data.sourcePath.split('/')[1])).data.userId == request.resource.data.uid)
+            || request.resource.data.type in ['repair','duty'])));
       allow update: if canWriteNormally() && recipient()
         && ((resource.data.uid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
           && request.resource.data.readAt == request.time)
@@ -246,8 +259,8 @@ service cloud.firestore {
           && request.resource.data.readBy.diff(resource.data.get('readBy', {})).affectedKeys().hasOnly([request.auth.uid])
           && request.resource.data.readBy[request.auth.uid] == request.time));
       allow delete: if canWriteNormally() && isTopAdmin() && (resource.data.expiresAt <= request.time.toMillis()
-        || (resource.data.type in ['conduct','repair'] && !exists(/databases/$(database)/documents/users/$(resource.data.uid))));
-      allow delete: if canWriteNormally() && conductManager(resource.data.year) && resource.data.type in ['conduct','repair']
+        || (resource.data.type in ['conduct','repair','task','activity'] && !exists(/databases/$(database)/documents/users/$(resource.data.uid))));
+      allow delete: if canWriteNormally() && conductManager(resource.data.year) && resource.data.type in ['conduct','repair','task','activity']
         && !exists(/databases/$(database)/documents/users/$(resource.data.uid));
     }
 
@@ -385,7 +398,7 @@ service cloud.firestore {
 
     // ===== emergencyCodes/{code} — รหัสเช็คอินฉุกเฉิน =====
     match /emergencyCodes/{code} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && (isAdminLevel() || !exists(/databases/$(database)/documents/emergencyCodes/$(code)) || codeActive(resource.data));
       allow list: if isAnyAdmin();
 
       // สร้างได้: top_admin + admin_teacher (admin_student ห้ามสร้าง)
@@ -393,17 +406,19 @@ service cloud.firestore {
         && request.resource.data.code == code
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.used == false
-        && request.resource.data.expiresAt > request.time.toMillis()
-        && request.resource.data.expiresAt <= request.time.toMillis() + 5 * 60 * 1000);
+        && (isTopAdmin() || request.resource.data.year == myYear())
+        && newCode(300000));
 
       allow update: if canWriteNormally() && (isSignedIn()
         && resource.data.used == false
         && request.resource.data.used == true
         && request.resource.data.usedBy == request.auth.uid
+        && resource.data.year == myYear()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used','usedBy','usedAt'])
         && request.resource.data.code == resource.data.code
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.year == resource.data.year
-        && request.time.toMillis() <= resource.data.expiresAt);
+        && codeActive(resource.data));
 
       allow delete: if canWriteNormally() && (isTopAdmin()
         || (isAdminLevel() && resource.data.year == myYear()));
@@ -411,18 +426,17 @@ service cloud.firestore {
 
     // ===== inviteCodes/{code} — รหัส login ตอน register (ใช้ได้หลายคนจนกว่าจะหมดเวลา) =====
     match /inviteCodes/{code} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && (isAdminLevel() || !exists(/databases/$(database)/documents/inviteCodes/$(code)) || codeActive(resource.data));
       allow list: if isAnyAdmin();
 
       // top_admin สร้างได้ทุกชั้นปี (year=null), admin_teacher สร้างได้เฉพาะชั้นปีตัวเอง
       allow create: if canWriteNormally() && (isSignedIn()
         && request.resource.data.code == code
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.expiresAt > request.time.toMillis()
-        && request.resource.data.expiresAt <= request.time.toMillis() + 5 * 60 * 1000
+        && newCode(300000)
         && (
           isTopAdmin()
-          || (isAdminTeacher()
+          || (isAdminLevel()
               && request.resource.data.year == myYear()
               && request.resource.data.year != null)
         ));
@@ -492,6 +506,14 @@ service cloud.firestore {
     // ===== yearConfigs/{yearN} — เกณฑ์ผ่าน % ต่อชั้นปี (admin_teacher ตั้ง) =====
     match /yearConfigs/{yearId} {
       allow read: if isSignedIn();
+      allow create, update: if canWriteNormally() && isAdminStudent() && request.resource.data.year == myYear()
+        && yearId == 'year' + string(myYear())
+        && request.resource.data.autoRotateEnabled is bool
+        && request.resource.data.updatedBy == request.auth.uid && fresh(request.resource.data.updatedAt)
+        && request.resource.data.get('holidayDates',[]) is list && request.resource.data.get('holidayDates',[]).size() <= 366
+        && (exists(/databases/$(database)/documents/yearConfigs/$(yearId))
+          ? request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoRotateEnabled','autoRotateFromDay','autoRotateError','holidayDates','updatedBy','updatedAt'])
+          : request.resource.data.passingPercent == 80 && request.resource.data.keys().hasOnly(['year','passingPercent','autoRotateEnabled','autoRotateFromDay','autoRotateError','holidayDates','updatedBy','updatedAt']));
       allow create, update: if canWriteNormally() && conductManager(request.resource.data.year)
         && yearId == 'year' + string(request.resource.data.year)
         && request.resource.data.year in [1,2,3,4,5]
@@ -701,22 +723,24 @@ service cloud.firestore {
 
     // ===== activityEmergencyCodes/{code} — รหัสฉุกเฉินกิจกรรม =====
     match /activityEmergencyCodes/{code} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && (isAdminLevel() || !exists(/databases/$(database)/documents/activityEmergencyCodes/$(code)) || codeActive(resource.data));
       allow list: if isAnyAdmin();
 
       allow create: if canWriteNormally() && ((isAdminLevel() || isTopAdmin())
         && request.resource.data.code == code
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.used == false
-        && request.resource.data.expiresAt > request.time.toMillis()
-        && request.resource.data.expiresAt <= request.time.toMillis() + 10 * 60 * 1000);
+        && (isTopAdmin() || request.resource.data.year == myYear())
+        && newCode(600000));
 
       allow update: if canWriteNormally() && (isSignedIn()
         && resource.data.used == false
         && request.resource.data.used == true
         && request.resource.data.usedBy == request.auth.uid
+        && resource.data.year == myYear()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used','usedBy','usedAt'])
         && get(/databases/$(database)/documents/activities/$(resource.data.activityId)).data.isOpen == true
-        && request.time.toMillis() <= resource.data.expiresAt);
+        && codeActive(resource.data));
 
       allow delete: if canWriteNormally() && (isTopAdmin()
         || (isAdminLevel() && resource.data.year == myYear()));

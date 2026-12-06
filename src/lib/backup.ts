@@ -6,8 +6,8 @@ import {
 } from "firebase/firestore";
 import { auth, db, firebaseApp } from "./firebase";
 import {
-  COLLECTION_NAMES, TERM_COLLECTIONS, BACKUP_COLLECTIONS, createBackup, validateBackup,
-  validateRestoreAccounts, validateLegacyRestore, resetGroupData,
+  COLLECTION_NAMES, BACKUP_COLLECTIONS, createBackup, validateBackup,
+  validateRestoreAccounts, validateLegacyRestore, nextSemesterCollections,
   type BackupCollection, type BackupFile, type BackupRecord, type JsonValue,
 } from "./backup-format";
 
@@ -162,16 +162,15 @@ export async function resetSemester(uid: string, prepared: PreparedBackup, progr
   await requireMaintenance(uid, "reset", operationId);
   const current = await readAll(progress);
   if (!sameCollections(current, safetyBackup)) throw new Error("ข้อมูลเปลี่ยนหลังสำรอง กรุณายกเลิกแล้วเตรียมไฟล์สำรองใหม่");
-  for (const name of TERM_COLLECTIONS) {
-    progress(`กำลังล้าง: ${BACKUP_COLLECTIONS[name]}`);
-    await commitRecords(uid, operationId, name, safetyBackup.collections[name], true);
+  const expected = {...safetyBackup, collections:nextSemesterCollections(safetyBackup.collections,'term_'+operationId,uid,Date.now())};
+  for (const name of COLLECTION_NAMES) {
+    if (JSON.stringify(expected.collections[name]) === JSON.stringify(safetyBackup.collections[name])) continue;
+    progress(`กำลังเริ่มเทอมใหม่: ${BACKUP_COLLECTIONS[name]}`);
+    const ids=new Set(expected.collections[name].map(r=>r.id));
+    await commitRecords(uid,operationId,name,safetyBackup.collections[name].filter(r=>!ids.has(r.id)),true);
+    await commitRecords(uid,operationId,name,expected.collections[name],false);
   }
-  progress("กำลังคืนสถานะกลุ่มเวรเป็นยังไม่ตรวจ");
-  await commitRecords(uid, operationId, "groups", safetyBackup.collections.groups.map((r) => ({ ...r, data: resetGroupData(r.data) })), false);
   const after = await readAll(progress);
-  const expected = { ...safetyBackup, collections: { ...safetyBackup.collections } };
-  for (const name of TERM_COLLECTIONS) expected.collections[name] = [];
-  expected.collections.groups = expected.collections.groups.map((r) => ({ ...r, data: resetGroupData(r.data) }));
   if (!sameCollections(after, expected)) throw new Error("ตรวจพบข้อมูลคงเหลือ ระบบยังพักรับข้อมูล กรุณากู้คืนจากไฟล์ก่อนเริ่มใหม่");
   await releaseMaintenance(uid, operationId);
 }

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { adjustConduct, startConductPeriod, setConductThreshold } from "@/lib/conduct-actions";
+import { adjustConduct, setConductThreshold } from "@/lib/conduct-actions";
 import { useAuth } from "@/lib/auth-context";
 import { useConductData } from "@/lib/use-conduct";
 import { nextConductScore } from "@/lib/conduct";
@@ -13,20 +13,16 @@ import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { StudentConductCard } from "@/components/StudentConductCard";
 import { toast } from "sonner";
-import Link from "next/link";
+
 export function ConductPanel() {
     const { userDoc } = useAuth();
     const top = userDoc?.role === 'top_admin';
     const confirm = useConfirm();
-    const [pickedYear, setYear] = useState(1), [uid, setUid] = useState(''), [users, setUsers] = useState<UserDoc[]>([]), [delta, setDelta] = useState('-1'), [reason, setReason] = useState(''), [showActor, setShowActor] = useState(true), [busy, setBusy] = useState(false), [label, setLabel] = useState(''), [threshold, setThreshold] = useState('20'), [error, setError] = useState('');
+    const [pickedYear, setYear] = useState(1), [uid, setUid] = useState(''), [users, setUsers] = useState<UserDoc[]>([]), [delta, setDelta] = useState('-1'), [reason, setReason] = useState(''), [showActor, setShowActor] = useState(true), [busy, setBusy] = useState(false), [search,setSearch]=useState(''), [threshold, setThreshold] = useState('20'), [error, setError] = useState('');
     const year = top ? pickedYear : userDoc?.year ?? 1;
     const data = useConductData(uid || undefined, year, true);
     const pending = useRef<{
         payload: string;
-        requestId: string;
-    } | null>(null);
-    const startPending = useRef<{
-        label: string;
         requestId: string;
     } | null>(null);
     useEffect(() => { setUid(''); setUsers([]); return onSnapshot(query(collection(db(), 'users'), where('year', '==', year)), s => setUsers(s.docs.map(d => d.data() as UserDoc).filter(isStudentOrLeaderStatus)), e => setError(e.message)); }, [year]);
@@ -60,28 +56,6 @@ export function ConductPanel() {
             setBusy(false);
         }
     };
-    const start = async () => {
-        if (!label.trim())
-            return toast.error('กรอกชื่อรอบปีการศึกษา');
-        if (!await confirm({ title: 'เปิดรอบคะแนนใหม่?', description: 'ทุกคนเริ่ม 100 คะแนน เก็บรอบเดิมไว้ ผลประเมินรวมอาจเปลี่ยน เกณฑ์เริ่มต้นหักได้ 20 คะแนนทุกปี', confirmLabel: 'เปิดรอบ' }))
-            return;
-        setBusy(true);
-        try {
-            if (startPending.current?.label !== label.trim())
-                startPending.current = { label: label.trim(), requestId: crypto.randomUUID() };
-            await startConductPeriod({ ...startPending.current, maxDeductionsByYear: { 1: 20, 2: 20, 3: 20, 4: 20, 5: 20 } });
-            startPending.current = null;
-            data.selectPeriod('');
-            setLabel('');
-            toast.success('เปิดรอบคะแนนแล้ว');
-        }
-        catch (e) {
-            toast.error(e instanceof Error ? e.message : 'เปิดรอบไม่สำเร็จ');
-        }
-        finally {
-            setBusy(false);
-        }
-    };
     const saveThreshold = async () => { setBusy(true); try {
         await setConductThreshold({ periodId: data.periodId, year, maxDeduction: Number(threshold) });
         toast.success('บันทึกเกณฑ์แล้ว');
@@ -92,19 +66,20 @@ export function ConductPanel() {
     finally {
         setBusy(false);
     } };
-    return <main className="mx-auto max-w-3xl space-y-4 p-4"><Link href={top ? '/top-admin' : '/admin-teacher'}>← กลับ</Link><h1 className="text-2xl font-bold">คะแนนความประพฤติ</h1>
+    return <section className="mx-auto max-w-3xl space-y-4"><h1 className="text-2xl font-bold">คะแนนความประพฤติ</h1>
     {error && <p role="alert">{error}</p>}
-    {top && <div className="flex flex-wrap gap-2 rounded border p-3"><Input aria-label="ชื่อรอบปีการศึกษา" placeholder="ชื่อรอบปีการศึกษา" value={label} onChange={e => setLabel(e.target.value)} maxLength={100}/><Button disabled={busy} onClick={start}>เปิดรอบใหม่</Button></div>}
+
     <label className="block">ชั้นปี <select aria-label="ชั้นปี" className="rounded border bg-background p-2" value={year} disabled={!top} onChange={e => setYear(Number(e.target.value))}>{[1, 2, 3, 4, 5].map(y => <option key={y} value={y}>ปี {y}</option>)}</select></label>
-    {data.error ? <p role="alert">{data.error}</p> : !data.ready ? <p>กำลังโหลดคะแนน…</p> : !data.period ? <p>ผู้ดูแลสูงสุดต้องเปิดรอบคะแนนก่อน</p> : <>
-      <p>รอบ: {data.period.label}</p>
+    {data.error ? <p role="alert">{data.error}</p> : !data.ready ? <p>กำลังโหลดคะแนน…</p> : !data.period ? <p>กำลังเตรียมคะแนนเทอมปัจจุบัน กรุณารอสักครู่</p> : <>
+      <p className="text-sm text-muted-foreground">เทอมปัจจุบัน · เริ่มใหม่พร้อมคำสั่งเปลี่ยนเทอม</p>
       {top && <div className="flex items-center gap-2"><label>หักไม่เกิน<Input aria-label="เกณฑ์คะแนนที่หักได้" type="number" min={0} max={100} value={threshold} onChange={e => setThreshold(e.target.value)}/></label><Button disabled={busy} onClick={saveThreshold}>บันทึกเกณฑ์ปี {year}</Button></div>}
-      <label className="block">นักเรียน<select aria-label="นักเรียน" className="block w-full rounded border bg-background p-2" value={uid} onChange={e => setUid(e.target.value)}><option value="">เลือกนักเรียน</option>{[...users].sort((a, b) => a.fullName.localeCompare(b.fullName, 'th')).map(u => <option key={u.uid} value={u.uid}>{formatUserName(u)} · {u.studentId}</option>)}</select></label>
+      <Input aria-label="ค้นหานักเรียน" placeholder="ค้นหาชื่อหรือรหัสนักเรียน" value={search} onChange={e=>{setSearch(e.target.value);setUid('');}}/>
+      <label className="block">นักเรียน<select aria-label="นักเรียน" className="block w-full rounded border bg-background p-2" value={uid} onChange={e => setUid(e.target.value)}><option value="">เลือกนักเรียน</option>{users.filter(u=>[u.fullName,u.studentId].some(v=>v?.toLowerCase().includes(search.trim().toLowerCase()))).sort((a, b) => a.fullName.localeCompare(b.fullName, 'th')).map(u => <option key={u.uid} value={u.uid}>{formatUserName(u)} · {u.studentId}</option>)}</select></label>
       <label className="block">คะแนนเพิ่ม (+) / ลด (-)<Input type="number" step={1} min={-100} max={100} value={delta} onChange={e => setDelta(e.target.value)}/></label>
-      <label className="block">เหตุผล (การชดเชยให้ระบุรายการเดิม)<textarea className="block w-full rounded border bg-background p-2" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)}/></label>
+      <label className="block">เหตุผล<textarea className="block w-full rounded border bg-background p-2" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)}/></label>
       <label className="flex gap-2"><input type="checkbox" checked={showActor} onChange={e => setShowActor(e.target.checked)}/>แสดงชื่อผู้ปรับให้นักเรียนทราบ</label>
       <Button onClick={adjust} disabled={busy || !uid}>ยืนยันปรับคะแนน</Button>
       {uid && <StudentConductCard key={uid} uid={uid} year={year} privateEntries/>}
     </>}
-  </main>;
+  </section>;
 }

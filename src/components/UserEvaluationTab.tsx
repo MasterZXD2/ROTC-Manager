@@ -181,6 +181,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
         activityPassed,
         evaluated,
         score,
+        minimumScore:100-(conduct.period?.maxDeductionsByYear[String(user.year)]??20),
         passed: taskPassed && activityPassed && evaluated,
       };
     }).sort((a, b) => {
@@ -225,6 +226,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
         { key: "activityTotal", label: "กิจกรรมทั้งหมด", width: 150, type: "number" },
         { key: "missedActivityCount", label: "ขาดกิจกรรม (ครั้ง)", width: 160, type: "number" },
         { key: "score", label: "คะแนนความประพฤติ", width: 170, type: "number" },
+        { key: "minimumScore", label: "เกณฑ์คะแนนความประพฤติ", width: 180, type: "number" },
         { key: "evaluated", label: "ผลคะแนนความประพฤติ", width: 170 },
         { key: "result", label: "ผลประเมิน", width: 110 },
       ];
@@ -242,6 +244,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
         activityTotal: row.activityTotal,
         missedActivityCount: row.missedActivityCount,
         score: row.score,
+        minimumScore:row.minimumScore,
         evaluated: row.evaluated ? "ผ่าน" : "ไม่ผ่าน",
         result: row.passed ? "ผ่าน" : "ไม่ผ่าน",
       }));
@@ -283,7 +286,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
 
   return (
     <>
-      <label className="mb-3 block">รอบคะแนน <select className="rounded border bg-background p-2" value={conduct.periodId} onChange={e => conduct.selectPeriod(e.target.value)}><option value="">รอบปัจจุบัน</option>{conduct.periods.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+
       {conduct.error && <p role="alert">โหลดคะแนนไม่สำเร็จ: {conduct.error}</p>}
       {conduct.ready && !conduct.period && <p>ยังไม่เปิดรอบคะแนนความประพฤติ</p>}
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -340,8 +343,8 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
                   <th className="px-3 py-2">ชั้นปี</th>
                   <th className="px-3 py-2">เปอร์เซ็นต์งาน</th>
                   <th className="px-3 py-2">เช็คอินกิจกรรมจากทั้งหมด</th>
-                  <th className="px-3 py-2">ผล</th>
                   <th className="px-3 py-2">คะแนนความประพฤติ</th>
+                  <th className="px-3 py-2">ผล</th>
                 </tr>
               </thead>
               <tbody>
@@ -380,6 +383,10 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
                       </div>
                     </td>
                     <td className="px-3 py-2">
+                      <span className={row.evaluated?'text-green-700 dark:text-green-400':'text-red-700 dark:text-red-400'}>{row.score}/100 · {row.evaluated ? "ผ่าน" : "ไม่ผ่าน"}</span>
+                      <div className="text-xs text-muted-foreground">เกณฑ์ ≥ {row.minimumScore} คะแนน</div>
+                    </td>
+                    <td className="px-3 py-2">
                       <span className={`rounded px-2 py-1 text-xs font-semibold ${
                         row.passed
                           ? "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300"
@@ -388,9 +395,7 @@ export function UserEvaluationTab({ callerUid, users, yearScope = null }: Props)
                         {row.passed ? "ผ่าน" : "ไม่ผ่าน"}
                       </span>
                     </td>
-                    <td className="px-3 py-2">
-                      <span>{row.score}/100 · {row.evaluated ? "ผ่าน" : "ไม่ผ่าน"}</span>
-                    </td>
+
                   </tr>
                 ))}
               </tbody>

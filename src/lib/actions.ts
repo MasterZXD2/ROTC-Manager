@@ -1,10 +1,11 @@
 "use client";
 
 import {
-  collection, doc, getDoc, getDocs, query, where, limit, deleteField,
+  collection, doc, getDoc, getDocFromServer, getDocs, Timestamp, query, where, limit, deleteField,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { runTransaction, setDoc, deleteDoc, writeBatch, updateDoc } from "./audited-firestore";
+import { createAccessCode, codeExpiresAt } from "./access-codes";
 import { markDutyDay } from "./duty-actions";
 import { deleteStudentProjections } from './spark-maintenance';
 import {
@@ -39,12 +40,6 @@ function findNearest(locs: GlobalConfig["locations"], pos: { lat: number; lng: n
     if (!best || d < best.dist) best = { loc: l, dist: d };
   }
   return best;
-}
-
-function genCode(): string {
-  const arr = new Uint32Array(1);
-  crypto.getRandomValues(arr);
-  return String(arr[0] % 900000 + 100000);
 }
 
 /* ---------- submit check-in (GPS) ---------- */
@@ -188,21 +183,10 @@ export async function requestEmergencyCode(args: {
   if (!Number.isInteger(year) || !year || year < 1 || year > 5)
     throw new Error("กรุณาเลือกชั้นปีสำหรับรหัสฉุกเฉิน");
 
-  const code = genCode();
-  const expiresAt = Date.now() + 5 * 60 * 1000;
-
-  await setDoc(doc(db(), "emergencyCodes", code), {
-    code,
-    createdBy: caller.uid,
-    createdByName: caller.fullName || caller.email,
-    year,
-    classroom: null,
-    expiresAt,
-    used: false,
-    createdAt: Date.now(),
-  });
-
-  return { code, expiresAt };
+  return createAccessCode("emergencyCodes", {
+    createdBy: caller.uid, createdByName: caller.fullName || caller.email,
+    year, classroom: null, used: false,
+  }, 5 * 60 * 1000);
 }
 
 export async function submitCheckinWithCode(
@@ -229,7 +213,7 @@ export async function submitCheckinWithCode(
     if (!codeSnap.exists()) throw new Error("รหัสไม่ถูกต้อง");
     const c = codeSnap.data();
     if (c.used) throw new Error("รหัสถูกใช้ไปแล้ว");
-    if (Date.now() > c.expiresAt) throw new Error("รหัสหมดอายุ");
+    if (!c.issuedAt && Date.now() > codeExpiresAt(c)) throw new Error("รหัสหมดอายุ");
     if (c.year !== null && c.year !== profile.year)
       throw new Error("รหัสนี้ไม่ใช่ของชั้นปีคุณ");
 
@@ -318,18 +302,10 @@ export async function createInviteCode(args: {
   if (!isTeacher && !isTop) throw new Error("เฉพาะครูและ Top Admin เท่านั้น");
 
   const year = isTop ? null : caller.year;
-  const code = genCode();
-  const expiresAt = Date.now() + 5 * 60 * 1000;
-
-  await setDoc(doc(db(), "inviteCodes", code), {
-    code,
-    createdBy: caller.uid,
-    createdByName: caller.fullName || caller.email,
-    year,
-    expiresAt,
-    createdAt: Date.now(),
-  });
-  return { code, expiresAt, year };
+  const result = await createAccessCode("inviteCodes", {
+    createdBy: caller.uid, createdByName: caller.fullName || caller.email, year,
+  }, 5 * 60 * 1000);
+  return {...result, year};
 }
 
 export async function redeemInviteCode(
@@ -338,10 +314,10 @@ export async function redeemInviteCode(
 ): Promise<{ year: number | null }> {
   if (!/^\d{6}$/.test(code)) throw new Error("รหัสต้องเป็นตัวเลข 6 หลัก");
   const codeRef = doc(db(), "inviteCodes", code);
-  const snap = await getDoc(codeRef);
+  const snap = await getDocFromServer(codeRef);
   if (!snap.exists()) throw new Error("รหัสไม่ถูกต้อง");
   const c = snap.data();
-  if (Date.now() > c.expiresAt) throw new Error("รหัสหมดอายุ");
+  if (!c.issuedAt && Date.now() > codeExpiresAt(c)) throw new Error("รหัสหมดอายุ");
   return { year: (c.year as number | null) ?? null };
 }
 
@@ -538,16 +514,11 @@ export async function cleanupOldCheckins(retentionDays: number): Promise<number>
 
   // ล้างรหัสฉุกเฉินหมดอายุ
   const codeCutoff = Date.now() - 24 * 60 * 60 * 1000;
-  const codeQ = query(
-    collection(db(), "emergencyCodes"),
-    where("expiresAt", "<", codeCutoff),
-    limit(400),
-  );
-  const codeSnap = await getDocs(codeQ);
-  if (!codeSnap.empty) {
-    const batch = writeBatch(db());
-    codeSnap.docs.forEach((d) => batch.delete(d.ref));
-    await batch.commit();
+  for(const name of ['emergencyCodes','inviteCodes','activityEmergencyCodes']) {
+    for(const [field,cutoff]of [['expiresAt',codeCutoff],['issuedAt',Timestamp.fromMillis(codeCutoff)]] as const) {
+      const codes=await getDocs(query(collection(db(),name),where(field,'<',cutoff),limit(200)));
+      const batch=writeBatch(db());codes.docs.forEach(d=>batch.delete(d.ref));if(!codes.empty)await batch.commit();
+    }
   }
   return total;
 }
@@ -819,7 +790,7 @@ export async function checkGroup(
   const snap = await getDoc(ref);
   if (!snap.exists()) throw new Error("ไม่พบกลุ่ม");
   const cur = snap.data() as GroupDoc;
-  if ((await getDoc(doc(db(), "yearConfigs", `year${cur.year}`))).data()?.autoRotateEnabled) {
+  if ((await getDoc(doc(db(), "trafficRotationStates", `year${cur.year}`))).exists()) {
     await markDutyDay({year:cur.year,dayKey:todayKeyBangkok(),groupId,status}); return;
   }
   const now = Date.now();
@@ -864,7 +835,7 @@ export async function uncheckGroup(
   if (!snap.exists()) throw new Error("ไม่พบกลุ่ม");
 
   const groupYear = snap.data().year;
-  if ((await getDoc(doc(db(), "yearConfigs", `year${groupYear}`))).data()?.autoRotateEnabled) {
+  if ((await getDoc(doc(db(), "trafficRotationStates", `year${groupYear}`))).exists()) {
     await markDutyDay({year:groupYear,dayKey:todayKeyBangkok(),groupId,status:null}); return;
   }
 
@@ -886,6 +857,8 @@ export async function resetAllGroupChecks(callerUid: string, year: number): Prom
   await ensureAdminLevel(callerUid);
   const q = query(collection(db(), "groups"), where("year", "==", year));
   const snap = await getDocs(q);
+  const day=(await getDoc(doc(db(),'trafficRotationStates',`year${year}`))).data();
+  if(day?.checks){for(const id of Object.keys(day.checks))await markDutyDay({year,dayKey:todayKeyBangkok(),groupId:id,status:null});return;}
   const batch = writeBatch(db());
   snap.docs.forEach((d) => {
     batch.update(d.ref, {
@@ -1294,7 +1267,7 @@ export async function submitActivityEmergencyCheckin(
     if (codeData.activityId !== activityId)
       throw new Error("รหัสนี้เป็นของกิจกรรมอื่น");
     if (codeData.used) throw new Error("รหัสนี้ถูกใช้ไปแล้ว");
-    if (Date.now() > codeData.expiresAt) throw new Error("รหัสหมดอายุแล้ว");
+    if (!codeData.issuedAt && Date.now() > codeExpiresAt(codeData)) throw new Error("รหัสหมดอายุแล้ว");
     if (codeData.year !== profile.year)
       throw new Error("รหัสนี้ไม่ใช่ของชั้นปีคุณ");
 
@@ -1339,18 +1312,12 @@ export async function createActivityEmergencyCode(
   if (!activitySnap.exists()) throw new Error("ไม่พบกิจกรรม");
   const activity = activitySnap.data() as any;
 
-  const code = genCode();
-  await setDoc(doc(db(), "activityEmergencyCodes", code), {
-    code,
-    activityId,
-    activityName: activity.name,
-    createdBy: caller.uid,
-    createdByName: caller.fullName || caller.email,
-    year: activity.year,
-    expiresAt: Date.now() + 10 * 60 * 1000,
-    used: false,
-  });
-  return code;
+  if (caller.role !== 'top_admin' && caller.year !== activity.year) throw Error('ไม่มีสิทธิ์ในชั้นปีนี้');
+  const result = await createAccessCode("activityEmergencyCodes", {
+    activityId, activityName: activity.name, createdBy: caller.uid,
+    createdByName: caller.fullName || caller.email, year: activity.year, used: false,
+  }, 10 * 60 * 1000);
+  return result.code;
 }
 
 export async function exemptActivityAttendance(

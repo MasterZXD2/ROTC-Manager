@@ -1,4 +1,4 @@
 "use client";
-import { RequireRole } from "@/components/RequireRole";
-import { ConductPanel } from "@/components/ConductPanel";
-export default function Page() { return <RequireRole allow={["admin_teacher", "admin", "top_admin"]}><ConductPanel /></RequireRole>; }
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+export default function Page(){const router=useRouter();useEffect(()=>router.replace('/admin-teacher?tab=conduct'),[router]);return <p>กำลังเปิดคะแนนความประพฤติ…</p>;}
